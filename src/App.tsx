@@ -54,7 +54,7 @@ export default function App() {
     remove: removeGroup,
     replaceAll: replaceAllGroups,
   } = useGroups();
-  const { dockState, startDrag, expandDock, collapseDock, cancelCollapse } = useDock();
+  const { dockState, startDrag, expandDock } = useDock();
 
   useEffect(() => {
     document.documentElement.dataset.theme = config.theme;
@@ -90,9 +90,8 @@ export default function App() {
 
   const isDocked = dockState.mode === "docked";
   const isDockExpanded = dockState.mode === "expanded";
-  const displayOpacity = isDocked
-    ? (previewDockOpacity ?? config.dock_opacity)
-    : (previewOpacity ?? config.window_opacity);
+  const panelOpacity = previewOpacity ?? config.window_opacity;
+  const dockOpacity = previewDockOpacity ?? config.dock_opacity;
   const panelError = noteError ?? groupError;
 
   /**
@@ -236,33 +235,17 @@ export default function App() {
     exitBatchMode();
   };
 
-  if (isDocked) {
-    return (
-      <motion.div
-        className="dock-shell"
-        initial={{ opacity: 0, scale: 0.92 }}
-        animate={{ opacity: displayOpacity, scale: 1 }}
-        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-      >
-        <DockHandle edge={dockState.edge} onMouseEnter={expandDock} onMouseDown={startDrag} />
-      </motion.div>
-    );
-  }
-
   const stageEdgeClass =
     isDockExpanded && dockState.edge ? ` window-stage--dock-${dockState.edge}` : "";
   const panelEdgeClass = isDockExpanded && dockState.edge ? ` panel--dock-${dockState.edge}` : "";
 
-  return (
-    <div
-      className={`window-stage${stageEdgeClass}`}
-      onMouseEnter={isDockExpanded ? cancelCollapse : undefined}
-      onMouseLeave={isDockExpanded ? collapseDock : undefined}
-    >
+  // 收起时保留面板组件，避免切换窗口丢失未提交的便贴和设置。
+  const panel = (
+    <div className={`window-stage${stageEdgeClass}`} hidden={isDocked}>
       <motion.div
-        className={`panel${panelEdgeClass}${displayOpacity <= 0 ? " panel--transparent" : ""}`}
+        className={`panel${panelEdgeClass}${panelOpacity <= 0 ? " panel--transparent" : ""}`}
         initial={{ opacity: 0, scale: 0.98 }}
-        animate={{ opacity: displayOpacity, scale: 1 }}
+        animate={{ opacity: panelOpacity, scale: 1 }}
         transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
       >
         <PanelHeader
@@ -362,5 +345,21 @@ export default function App() {
         </div>
       </motion.div>
     </div>
+  );
+
+  return (
+    <>
+      {panel}
+      {isDocked && (
+        <motion.div
+          className="dock-shell"
+          initial={{ opacity: 0, scale: 0.92 }}
+          animate={{ opacity: dockOpacity, scale: 1 }}
+          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <DockHandle edge={dockState.edge} onMouseEnter={expandDock} onMouseDown={startDrag} />
+        </motion.div>
+      )}
+    </>
   );
 }

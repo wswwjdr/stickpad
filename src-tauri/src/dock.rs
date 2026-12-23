@@ -14,6 +14,25 @@ pub const SNAP_THRESHOLD: f64 = 56.0;
 
 const POSITION_TOLERANCE: f64 = 4.0;
 
+/// 窗口重新激活时取消尚未处理的失焦，防止输入法候选框导致误收起。
+#[derive(Default)]
+pub struct DockFocus {
+    pub composing: bool,
+    blur_pending: bool,
+}
+
+impl DockFocus {
+    /// 根据主窗口是否获得焦点（`focused`）更新待处理状态，无返回值。
+    pub fn set_focused(&mut self, focused: bool) {
+        self.blur_pending = !focused;
+    }
+
+    /// 组字期间保留失焦事件，返回本次是否应处理该事件。
+    pub fn take_blur(&mut self) -> bool {
+        !self.composing && std::mem::take(&mut self.blur_pending)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 
@@ -505,35 +524,33 @@ pub fn finish_window_drag(
     Ok(view_state(SnapEdge::None, false))
 }
 
+/// 在贴边手柄与展开面板间切换。
+///
+/// `window` 为主窗口，`state` 为应用状态，`expanded` 表示是否展开。
+/// 返回实际发生变化的新视图，浮动窗口或重复请求返回 None，操作失败返回错误。
 pub fn set_expanded(
     window: &WebviewWindow,
-
     state: &AppState,
-
     expanded: bool,
-) -> Result<DockViewState, String> {
-    let (_, _, _, edge_str, anchor, _) =
+) -> Result<Option<DockViewState>, String> {
+    let (_, _, _, edge_str, anchor, current) =
         crate::db::get_window_state(state).map_err(|e| e.to_string())?;
-
     let edge = SnapEdge::from_db(&edge_str);
-
-    if edge == SnapEdge::None {
-        return Ok(view_state(SnapEdge::None, false));
+    if edge == SnapEdge::None || current == expanded {
+        return Ok(None);
     }
 
-    let cfg = crate::db::get_settings(state).map_err(|e| e.to_string())?;
-
     let area = work_area(window)?;
-
-    crate::db::save_dock_state(state, edge, anchor, expanded).map_err(|e| e.to_string())?;
-
     if expanded {
+        let cfg = crate::db::get_settings(state).map_err(|e| e.to_string())?;
+        // 悬停本身不会激活窗口，主动获取焦点才能收到后续失焦事件。
+        window.set_focus().map_err(|e| e.to_string())?;
         apply_expanded(window, edge, anchor, &area, &cfg)?;
     } else {
         apply_collapsed(window, edge, anchor, &area)?;
     }
-
-    Ok(view_state(edge, expanded))
+    crate::db::save_dock_state(state, edge, anchor, expanded).map_err(|e| e.to_string())?;
+    Ok(Some(view_state(edge, expanded)))
 }
 
 pub fn apply_config_to_docked_window(
@@ -563,5 +580,39 @@ pub fn apply_config_to_docked_window(
 
     if expanded {
         let _ = apply_expanded(window, edge, anchor, &area, cfg);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DockFocus;
+
+    /// 验证一次失焦只处理一次，重新激活会取消待处理的失焦。无参数和返回值。
+    #[test]
+    fn blur_is_consumed_once_and_cancelled_on_refocus() {
+        let mut focus = DockFocus::default();
+        assert!(!focus.take_blur());
+        focus.set_focused(false);
+        assert!(focus.take_blur());
+        assert!(!focus.take_blur());
+        focus.set_focused(false);
+        focus.set_focused(true);
+        assert!(!focus.take_blur());
+    }
+
+    /// 验证组字结束仅处理仍然有效的失焦。无参数和返回值。
+    #[test]
+    fn composition_defers_blur_until_finished() {
+        let mut focus = DockFocus::default();
+        for refocused in [true, false] {
+            focus.composing = true;
+            focus.set_focused(false);
+            assert!(!focus.take_blur());
+            if refocused {
+                focus.set_focused(true);
+            }
+            focus.composing = false;
+            assert_eq!(focus.take_blur(), !refocused);
+        }
     }
 }

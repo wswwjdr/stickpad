@@ -6,7 +6,7 @@ use std::sync::Mutex;
 pub struct AppState {
     pub db: Mutex<Connection>,
     pub move_generation: Mutex<u64>,
-    pub ime_composing: Mutex<bool>,
+    pub dock_focus: Mutex<crate::dock::DockFocus>,
 }
 
 impl AppState {
@@ -59,7 +59,7 @@ impl AppState {
         Ok(Self {
             db: Mutex::new(conn),
             move_generation: Mutex::new(0),
-            ime_composing: Mutex::new(false),
+            dock_focus: Mutex::default(),
         })
     }
 }

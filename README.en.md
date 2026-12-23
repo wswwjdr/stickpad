@@ -31,7 +31,7 @@ Not for: cloud sync, multi-device collaboration, or long-form rich text—keep y
 | Clipboard keeps only the last item | Manually save entries; list stays put; double-click to copy |
 | Notes apps are too heavy | Borderless floating window + tray; closing the window doesn’t quit |
 | No login, no cloud | Local SQLite next to the exe under `data/`; zero network |
-| Screen clutter | Snap to screen edges as a 44×44 icon; hover to expand |
+| Screen clutter | Hover over the edge handle to expand. The panel collapses when the window loses focus. |
 
 ---
 
@@ -63,7 +63,7 @@ Not for: cloud sync, multi-device collaboration, or long-form rich text—keep y
 
 ![Docked active](docs/吸附激活.png)
 
-### Edge-hidden — shrinks to an icon, hover to expand
+### Edge docking — hover to expand, switch windows to collapse
 
 ![Edge-hidden docked state](docs/吸附边缘隐藏状态.png)
 
@@ -78,7 +78,7 @@ Not for: cloud sync, multi-device collaboration, or long-form rich text—keep y
 - **Groups** — top tabs to filter; one group per note; new notes join the active group; batch-set group from the title bar
 - **Dedup on add** — identical content moves to the top; optional remark overwrite
 - **Sensitive flag** — masks list previews only (copy and backup stay plaintext; see below)
-- **Edge docking** — top / left / right as a 44×44 icon; hover to expand
+- **Edge docking** — dock at the top, left, or right. Hover to expand. The panel collapses when the window loses focus.
 - **Dual themes** — warm paper / Raycast-inspired dark
 - **Import & export** — JSON backup (`.stickpad.json`)
 - **Configurable** — window size, window / dock icon opacity

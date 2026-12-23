@@ -37,7 +37,7 @@ fn schedule_dock_snap_check(app: &tauri::AppHandle) {
         if *state.move_generation.lock().unwrap() != token {
             return;
         }
-        if *state.ime_composing.lock().unwrap() {
+        if state.dock_focus.lock().unwrap().composing {
             return;
         }
         let Some(window) = app.get_webview_window("main") else {
@@ -49,29 +49,64 @@ fn schedule_dock_snap_check(app: &tauri::AppHandle) {
     });
 }
 
-/// 记录前端 IME 组字状态，供吸附防抖路径判断是否忽略伪移动。
+/// 处理尚未取消的主窗口失焦。系统文件对话框会禁用父窗口，此时保留面板。
 ///
-/// `state`: 应用共享状态。
-/// `composing`: 是否正在拼音 / 组字。
-///
-/// 无返回值。
-#[tauri::command]
-fn set_ime_composing(state: tauri::State<AppState>, composing: bool) {
-    *state.ime_composing.lock().unwrap() = composing;
+/// `window` 为主窗口，`state` 为应用状态，返回处理结果，失败时提供错误信息。
+fn handle_pending_blur(window: &tauri::WebviewWindow, state: &AppState) -> Result<(), String> {
+    if !state.dock_focus.lock().unwrap().take_blur()
+        || !window.is_enabled().map_err(|e| e.to_string())?
+    {
+        return Ok(());
+    }
+
+    if let Some(view) = dock::set_expanded(window, state, false)? {
+        window.emit("dock-state-changed", view).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
-/// 重新声明置顶。候选框抢走激活后，Windows 可能清掉 TOPMOST，窗口会沉到其它应用下面。
+/// 同步组字状态，组字结束后处理候选框显示期间发生的失焦。
 ///
-/// `app`: 当前应用句柄。
+/// `window` 为主窗口，`state` 为应用状态，`composing` 表示是否正在组字。
+/// 返回同步结果，收起失败时提供错误信息。
+#[tauri::command]
+fn set_ime_composing(
+    window: tauri::WebviewWindow,
+    state: tauri::State<AppState>,
+    composing: bool,
+) -> Result<(), String> {
+    state.dock_focus.lock().unwrap().composing = composing;
+    if !composing {
+        handle_pending_blur(&window, &state)?;
+    }
+    Ok(())
+}
+
+/// 记录主窗口焦点变化，失焦后恢复置顶并处理贴边面板。
 ///
-/// 无返回值。在独立线程调用，避免在窗口事件回调里同步改窗口属性导致死锁。
-fn restore_always_on_top(app: &tauri::AppHandle) {
+/// `app` 为应用句柄，`focused` 表示主窗口是否获得焦点。无返回值。
+fn handle_window_focus(app: &tauri::AppHandle, focused: bool) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    state.dock_focus.lock().unwrap().set_focused(focused);
+    if focused {
+        return;
+    }
+
+    // 离开窗口事件回调再调用窗口 API，避免同步修改窗口属性导致死锁。
     let app = app.clone();
     std::thread::spawn(move || {
         let Some(window) = app.get_webview_window("main") else {
             return;
         };
         let _ = window.set_always_on_top(true);
+        let _ = app.run_on_main_thread(move || {
+            let state = window.state::<AppState>();
+            if let Err(error) = handle_pending_blur(&window, &state) {
+                eprintln!("失焦收起失败: {error}");
+            }
+        });
     });
 }
 
@@ -322,16 +357,18 @@ fn finish_window_drag(
     dock::finish_window_drag(&window, &state)
 }
 
+/// 悬停时展开贴边面板，并向前端发布变更。
+///
+/// `window` 为主窗口，`state` 为应用状态。成功返回空值，失败返回错误信息。
 #[tauri::command]
-fn dock_set_expanded(
-    app: tauri::AppHandle,
+fn expand_dock(
+    window: tauri::WebviewWindow,
     state: tauri::State<AppState>,
-    expanded: bool,
-) -> Result<DockViewState, String> {
-    let window = app
-        .get_webview_window("main")
-        .ok_or_else(|| "找不到主窗口".to_string())?;
-    dock::set_expanded(&window, &state, expanded)
+) -> Result<(), String> {
+    if let Some(view) = dock::set_expanded(&window, &state, true)? {
+        window.emit("dock-state-changed", view).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn apply_window_size(window: &tauri::WebviewWindow, state: &AppState) {
@@ -495,9 +532,7 @@ pub fn run() {
                     }
                 }
                 WindowEvent::Focused(focused) => {
-                    if !*focused {
-                        restore_always_on_top(window.app_handle());
-                    }
+                    handle_window_focus(window.app_handle(), *focused);
                 }
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
@@ -526,7 +561,7 @@ pub fn run() {
             hide_to_tray,
             get_dock_state,
             finish_window_drag,
-            dock_set_expanded,
+            expand_dock,
             set_ime_composing,
             export_to_path,
             import_from_path,

@@ -20,13 +20,12 @@ export async function getDockState(): Promise<DockViewState> {
 }
 
 /**
- * 切换贴边状态的临时展开或收回。
+ * 请求展开贴边面板并激活主窗口，视图由吸附状态事件同步。
  *
- * @param expanded true 展开为完整面板，false 收回为贴边胶囊
- * @returns 更新后的吸附视图状态
+ * @returns 请求完成后无返回值
  */
-export async function dockSetExpanded(expanded: boolean): Promise<DockViewState> {
-  return invoke<DockViewState>("dock_set_expanded", { expanded });
+export async function expandDock(): Promise<void> {
+  return invoke("expand_dock");
 }
 
 /**
