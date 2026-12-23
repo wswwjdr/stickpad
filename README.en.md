@@ -72,7 +72,7 @@ Not for: cloud sync, multi-device collaboration, or long-form rich text—keep y
 ## Features
 
 - **System tray** — left-click to show/hide; closing the window does not quit
-- **Borderless floating window** — always on top, draggable, remembers position and visibility
+- **Borderless floating window** — drag the title bar to move or any edge or corner to resize. The window stays on top and remembers its size, position and visibility.
 - **Quick copy** — double-click to clipboard, with sweep + “Copied” feedback
 - **Manual ordering** — move up, move down, or jump to a position
 - **Groups** — top tabs to filter; one group per note; new notes join the active group; batch-set group from the title bar
@@ -81,7 +81,7 @@ Not for: cloud sync, multi-device collaboration, or long-form rich text—keep y
 - **Edge docking** — dock at the top, left, or right. Hover to expand. The panel collapses when the window loses focus.
 - **Dual themes** — warm paper / Raycast-inspired dark
 - **Import & export** — JSON backup (`.stickpad.json`)
-- **Configurable** — window size, window / dock icon opacity
+- **Appearance** — adjust window and dock icon opacity separately
 
 ---
 

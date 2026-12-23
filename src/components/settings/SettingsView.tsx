@@ -3,21 +3,11 @@ import { AlertCircle, CheckCircle2, Download, RotateCcw, Upload } from "lucide-r
 import { useEffect, useState, type CSSProperties } from "react";
 import { exportData, importData } from "../../api/backup";
 import { THEME_LIST } from "../../themes";
-import type { AppConfig, ImportSnapshot, SaveSettingsInput, Theme } from "../../types";
+import type { AppConfig, ImportSnapshot, Theme } from "../../types";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 
-const WIDTH_MIN = 300;
-const WIDTH_MAX = 640;
-const HEIGHT_MIN = 380;
-const HEIGHT_MAX = 860;
 const OPACITY_MIN = 0;
 const OPACITY_MAX = 100;
-
-const SIZE_PRESETS: ReadonlyArray<{ label: string; width: number; height: number }> = [
-  { label: "紧凑", width: 340, height: 480 },
-  { label: "标准", width: 384, height: 540 },
-  { label: "宽舒", width: 460, height: 620 },
-];
 
 const BACKUP_FILTER = {
   name: "StickPad 备份",
@@ -52,7 +42,7 @@ function sliderTrackStyle(value: number, min: number, max: number): CSSPropertie
 
 interface SettingsViewProps {
   config: AppConfig;
-  onSave: (input: SaveSettingsInput) => Promise<AppConfig>;
+  onSave: (input: AppConfig) => Promise<AppConfig>;
   onReset: () => Promise<AppConfig>;
   onSelectTheme: (theme: Theme) => Promise<void>;
   onBack: () => void;
@@ -63,7 +53,7 @@ interface SettingsViewProps {
 }
 
 /**
- * 卡片化设置页：三主题视觉预览卡、窗口比例预设、填充进度条滑块与统一应用内导入确认弹窗。
+ * 卡片化设置页：三主题视觉预览卡、填充进度条滑块与统一应用内导入确认弹窗。
  *
  * @param props 配置状态、保存/重置/导入回调与实时预览回调
  * @returns 设置视图元素
@@ -79,8 +69,6 @@ export function SettingsView({
   onDockOpacityPreview,
   dockPreviewActive,
 }: SettingsViewProps) {
-  const [width, setWidth] = useState(config.window_width);
-  const [height, setHeight] = useState(config.window_height);
   const [opacity, setOpacity] = useState(config.window_opacity);
   const [dockOpacity, setDockOpacity] = useState(config.dock_opacity);
   const [saving, setSaving] = useState(false);
@@ -93,8 +81,6 @@ export function SettingsView({
   );
 
   useEffect(() => {
-    setWidth(config.window_width);
-    setHeight(config.window_height);
     setOpacity(config.window_opacity);
     setDockOpacity(config.dock_opacity);
   }, [config]);
@@ -104,15 +90,15 @@ export function SettingsView({
   const busy = saving || resetting || exporting || importing;
 
   /**
-   * 持久化尺寸与透明度设置并返回便贴列表。
+   * 持久化当前外观并返回便贴列表。
+   *
+   * @returns 操作完成后无返回值
    */
   const handleSave = async () => {
     setSaving(true);
     setFeedback(null);
     try {
       await onSave({
-        window_width: width,
-        window_height: height,
         window_opacity: opacity,
         dock_opacity: dockOpacity,
         theme: config.theme,
@@ -129,15 +115,15 @@ export function SettingsView({
   };
 
   /**
-   * 将全部设置恢复默认并立即生效。
+   * 恢复默认外观并立即生效。
+   *
+   * @returns 操作完成后无返回值
    */
   const handleReset = async () => {
     setResetting(true);
     setFeedback(null);
     try {
       const defaults = await onReset();
-      setWidth(defaults.window_width);
-      setHeight(defaults.window_height);
       setOpacity(defaults.window_opacity);
       setDockOpacity(defaults.dock_opacity);
       onOpacityPreview(defaults.window_opacity);
@@ -258,65 +244,6 @@ export function SettingsView({
               );
             })}
           </div>
-        </section>
-
-        <section className="settings-card" aria-label="窗口尺寸">
-          <div className="settings-card__header">
-            <span className="settings-card__title">窗口尺寸</span>
-          </div>
-          <div className="preset-row">
-            {SIZE_PRESETS.map((preset) => {
-              const isPreset =
-                Math.round(width) === preset.width && Math.round(height) === preset.height;
-              return (
-                <button
-                  key={preset.label}
-                  type="button"
-                  className={`preset-chip${isPreset ? " preset-chip--active" : ""}`}
-                  onClick={() => {
-                    setWidth(preset.width);
-                    setHeight(preset.height);
-                  }}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <label className="slider-field">
-            <span className="slider-field__top">
-              <span className="slider-field__label">宽度</span>
-              <span className="slider-field__value">{Math.round(width)} px</span>
-            </span>
-            <input
-              type="range"
-              className="range-slider"
-              style={sliderTrackStyle(width, WIDTH_MIN, WIDTH_MAX)}
-              min={WIDTH_MIN}
-              max={WIDTH_MAX}
-              step={4}
-              value={width}
-              onChange={(event) => setWidth(Number(event.target.value))}
-            />
-          </label>
-
-          <label className="slider-field">
-            <span className="slider-field__top">
-              <span className="slider-field__label">高度</span>
-              <span className="slider-field__value">{Math.round(height)} px</span>
-            </span>
-            <input
-              type="range"
-              className="range-slider"
-              style={sliderTrackStyle(height, HEIGHT_MIN, HEIGHT_MAX)}
-              min={HEIGHT_MIN}
-              max={HEIGHT_MAX}
-              step={10}
-              value={height}
-              onChange={(event) => setHeight(Number(event.target.value))}
-            />
-          </label>
         </section>
 
         <section className="settings-card" aria-label="透明度">

@@ -31,7 +31,7 @@ export function useDock() {
 
   useEffect(() => {
     /**
-     * 组字期间暂停伪移动和候选框失焦引起的吸附处理。
+     * 组字期间暂缓处理候选框引起的窗口失焦。
      *
      * @returns 无返回值
      */

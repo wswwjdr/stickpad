@@ -5,6 +5,7 @@ import { hideToTray } from "./api/window";
 import { GroupBar } from "./components/groups/GroupBar";
 import { DockHandle } from "./components/layout/DockHandle";
 import { PanelHeader } from "./components/layout/PanelHeader";
+import { ResizeHandles } from "./components/layout/ResizeHandles";
 import { BatchActionBar } from "./components/notes/BatchActionBar";
 import { NoteComposer } from "./components/notes/NoteComposer";
 import { NoteList } from "./components/notes/NoteList";
@@ -344,6 +345,7 @@ export default function App() {
           </AnimatePresence>
         </div>
       </motion.div>
+      <ResizeHandles />
     </div>
   );
 

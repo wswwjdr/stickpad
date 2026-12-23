@@ -29,16 +29,6 @@ export interface DockViewState {
 }
 
 export interface AppConfig {
-  window_width: number;
-  window_height: number;
-  window_opacity: number;
-  dock_opacity: number;
-  theme: Theme;
-}
-
-export interface SaveSettingsInput {
-  window_width: number;
-  window_height: number;
   window_opacity: number;
   dock_opacity: number;
   theme: Theme;

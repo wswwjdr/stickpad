@@ -28,8 +28,6 @@ impl Default for Theme {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AppConfig {
-    pub window_width: f64,
-    pub window_height: f64,
     pub window_opacity: f64,
     pub dock_opacity: f64,
     #[serde(default)]
@@ -37,10 +35,9 @@ pub struct AppConfig {
 }
 
 impl Default for AppConfig {
+    /// 返回默认外观配置，无参数。
     fn default() -> Self {
         Self {
-            window_width: DEFAULT_WINDOW_WIDTH,
-            window_height: DEFAULT_WINDOW_HEIGHT,
             window_opacity: DEFAULT_WINDOW_OPACITY,
             dock_opacity: DEFAULT_DOCK_OPACITY,
             theme: Theme::default(),
@@ -48,12 +45,23 @@ impl Default for AppConfig {
     }
 }
 
-pub fn clamp_window_width(value: f64) -> f64 {
-    value.clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH)
+/// 校验数据库或系统传入的逻辑宽高，返回可用于面板的尺寸。
+pub fn panel_size(width: f64, height: f64) -> tauri::LogicalSize<f64> {
+    tauri::LogicalSize::new(
+        width.clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH),
+        height.clamp(MIN_WINDOW_HEIGHT, MAX_WINDOW_HEIGHT),
+    )
 }
 
-pub fn clamp_window_height(value: f64) -> f64 {
-    value.clamp(MIN_WINDOW_HEIGHT, MAX_WINDOW_HEIGHT)
+/// 限制完整面板的原生拖动范围，无参数，返回逻辑像素约束。
+pub fn panel_constraints() -> tauri::WindowSizeConstraints {
+    use tauri::LogicalUnit;
+    tauri::WindowSizeConstraints {
+        min_width: Some(LogicalUnit(MIN_WINDOW_WIDTH).into()),
+        min_height: Some(LogicalUnit(MIN_WINDOW_HEIGHT).into()),
+        max_width: Some(LogicalUnit(MAX_WINDOW_WIDTH).into()),
+        max_height: Some(LogicalUnit(MAX_WINDOW_HEIGHT).into()),
+    }
 }
 
 pub fn clamp_window_opacity(value: f64) -> f64 {

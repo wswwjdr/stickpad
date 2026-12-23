@@ -29,7 +29,7 @@ export async function expandDock(): Promise<void> {
 }
 
 /**
- * 把当前是否处于 IME 组字同步给宿主，避免候选框引起的伪 Moved 触发吸附。
+ * 将组字状态同步给宿主，避免候选框引起的暂时失焦收起面板。
  *
  * @param composing 是否正在拼音/组字
  * @returns 无返回值

@@ -11,7 +11,7 @@
   --radius-card: 12px;
   --radius-control: 9px;
   --radius-pill: 999px;
-  --gutter-window: 10px;
+  --resize-edge: 6px;
 }
 
 :root,
@@ -70,9 +70,6 @@
 
   /* 遮罩、阴影与滚动条 */
   --backdrop: rgba(15, 23, 42, 0.34);
-  --shadow-window:
-    0 8px 18px -4px rgba(15, 23, 42, 0.17),
-    0 2px 6px -1px rgba(15, 23, 42, 0.08);
   --shadow-card:
     0 1px 2px rgba(15, 23, 42, 0.045),
     0 2px 6px -1px rgba(15, 23, 42, 0.025);
@@ -143,9 +140,6 @@
   --warning-border: rgba(245, 158, 11, 0.28);
 
   --backdrop: rgba(0, 0, 0, 0.72);
-  --shadow-window:
-    0 12px 26px -4px rgba(0, 0, 0, 0.78),
-    0 3px 10px -1px rgba(0, 0, 0, 0.52);
   --shadow-card:
     0 1px 2px rgba(0, 0, 0, 0.55),
     inset 0 1px 0 rgba(255, 255, 255, 0.045);
@@ -215,9 +209,6 @@
   --warning-border: rgba(168, 92, 27, 0.24);
 
   --backdrop: rgba(45, 35, 27, 0.34);
-  --shadow-window:
-    0 8px 18px -4px rgba(68, 46, 26, 0.22),
-    0 2px 6px -1px rgba(68, 46, 26, 0.1);
   --shadow-card:
     0 1px 2px rgba(82, 56, 32, 0.06),
     0 2px 6px -1px rgba(82, 56, 32, 0.035);

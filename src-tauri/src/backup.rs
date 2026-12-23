@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufReader, BufWriter};
 use std::path::Path;
-use tauri::{AppHandle, Manager};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct BackupGroup {
@@ -52,10 +51,9 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
+/// 将备份中的外观配置限制到合法范围，返回可保存的配置。
 fn clamp_settings(cfg: AppConfig) -> AppConfig {
     AppConfig {
-        window_width: config::clamp_window_width(cfg.window_width),
-        window_height: config::clamp_window_height(cfg.window_height),
         window_opacity: config::clamp_window_opacity(cfg.window_opacity),
         dock_opacity: config::clamp_window_opacity(cfg.dock_opacity),
         theme: cfg.theme,
@@ -192,7 +190,8 @@ fn unique_group_name(
     Ok(candidate)
 }
 
-/// 按 (id, created_at) 合并便贴并覆盖 settings；先合并 groups。
+/// 在应用数据库中先合并备份分组，再按 (id, created_at) 合并便贴并写入外观配置。
+/// 返回事务执行结果，任一步骤失败时回滚。
 ///
 /// - 本地无此 id：按备份 id 插入
 /// - 本地同 id 且同 created_at：用备份字段覆盖
@@ -312,17 +311,7 @@ fn merge_notes_and_replace_settings(
             .map_err(|e| e.to_string())?;
         }
 
-        tx.execute(
-            "UPDATE settings SET window_width = ?1, window_height = ?2, window_opacity = ?3, dock_opacity = ?4, theme = ?5 WHERE id = 1",
-            params![
-                cfg.window_width,
-                cfg.window_height,
-                cfg.window_opacity,
-                cfg.dock_opacity,
-                db::theme_as_db(&cfg.theme),
-            ],
-        )
-        .map_err(|e| e.to_string())?;
+        db::write_settings(&tx, cfg).map_err(|e| e.to_string())?;
 
         tx.commit().map_err(|e| e.to_string())?;
     }
@@ -337,17 +326,12 @@ pub fn apply_backup(state: &AppState, backup: BackupFile) -> Result<AppConfig, S
     Ok(cfg)
 }
 
-/// 导入备份、同步主窗口尺寸，并返回最新完整快照供前端直接同步状态。
+/// 将备份合并到应用数据库，返回便贴、分组及外观快照或导入错误。
 pub fn import_backup(
-    app: &AppHandle,
     state: &AppState,
     backup: BackupFile,
 ) -> Result<ImportSnapshot, String> {
     let cfg = apply_backup(state, backup)?;
-
-    if let Some(window) = app.get_webview_window("main") {
-        crate::dock::apply_config_to_docked_window(&window, state, &cfg);
-    }
 
     let notes = db::list_notes(state).map_err(|e| e.to_string())?;
     let groups = db::list_groups(state).map_err(|e| e.to_string())?;
@@ -364,14 +348,13 @@ pub fn export_to_path(state: &AppState, path: &str) -> Result<(), String> {
     write_backup_file(Path::new(path), &backup)
 }
 
-/// 从指定路径读取备份并导入，返回导入后的全量快照。
+/// 从指定路径读取备份并导入应用数据库，返回全量快照或错误。
 pub fn import_from_path(
-    app: &AppHandle,
     state: &AppState,
     path: &str,
 ) -> Result<ImportSnapshot, String> {
     let backup = read_backup_file(Path::new(path))?;
-    import_backup(app, state, backup)
+    import_backup(state, backup)
 }
 
 #[cfg(test)]
@@ -395,6 +378,7 @@ mod tests {
         (db_path, json_path)
     }
 
+    /// 验证导入合并便贴、替换外观且保留本机窗口尺寸。无参数和返回值。
     #[test]
     fn export_import_roundtrip_merges_notes_and_replaces_settings() {
         let (db_path, json_path) = temp_paths();
@@ -405,8 +389,6 @@ mod tests {
         db::save_settings(
             &state,
             &AppConfig {
-                window_width: 400.0,
-                window_height: 500.0,
                 window_opacity: 0.8,
                 dock_opacity: 0.6,
                 theme: config::Theme::Dark,
@@ -431,6 +413,9 @@ mod tests {
             )
             .unwrap();
         }
+        let mut layout = db::get_layout(&state).unwrap();
+        layout.size = config::panel_size(427.5, 610.0);
+        db::save_layout(&state, &layout).unwrap();
         db::save_settings(&state, &AppConfig::default()).unwrap();
 
         let backup = read_backup_file(&json_path).unwrap();
@@ -449,12 +434,12 @@ mod tests {
         assert!(notes.iter().any(|n| n.content == "gamma"));
 
         let settings = db::get_settings(&state).unwrap();
-        assert_eq!(settings.window_width, 400.0);
+        assert_eq!(settings.window_opacity, 0.8);
         assert!(matches!(settings.theme, config::Theme::Dark));
 
-        let window_state = db::get_window_state(&state).unwrap();
-        assert_eq!(window_state.0, 100.0);
+        assert_eq!(db::get_layout(&state).unwrap(), layout);
 
+        drop(state);
         let _ = fs::remove_file(db_path);
         let _ = fs::remove_file(json_path);
     }
@@ -586,6 +571,7 @@ mod tests {
         let _ = fs::remove_file(db_path);
     }
 
+    /// 验证缺少分组的备份可正常导入。无参数和返回值。
     #[test]
     fn old_backup_without_groups_imports() {
         let (db_path, json_path) = temp_paths();
@@ -603,8 +589,6 @@ mod tests {
                 }
               ],
               "settings": {
-                "window_width": 360.0,
-                "window_height": 480.0,
                 "window_opacity": 0.92,
                 "dock_opacity": 0.55,
                 "theme": "paper"

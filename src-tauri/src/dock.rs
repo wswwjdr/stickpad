@@ -1,18 +1,13 @@
-use crate::config;
-
-use crate::db::AppState;
-
+use crate::{
+    config,
+    db::{self, AppState},
+};
 use serde::Serialize;
+use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
-use tauri::{PhysicalPosition, WebviewWindow};
-
-pub const DOCK_ICON_ALONG: f64 = 72.0;
-
-pub const DOCK_ICON_CROSS: f64 = 18.0;
-
-pub const SNAP_THRESHOLD: f64 = 56.0;
-
-const POSITION_TOLERANCE: f64 = 4.0;
+const DOCK_ICON_ALONG: f64 = 72.0;
+const DOCK_ICON_CROSS: f64 = 18.0;
+const SNAP_THRESHOLD: f64 = 56.0;
 
 /// 窗口重新激活时取消尚未处理的失焦，防止输入法候选框导致误收起。
 #[derive(Default)]
@@ -35,493 +30,274 @@ impl DockFocus {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-
 pub enum SnapEdge {
     None,
-
     Top,
-
     Left,
-
     Right,
 }
 
 impl SnapEdge {
+    /// 从数据库标识解析吸附边，未识别时返回浮动态。
     pub fn from_db(value: &str) -> Self {
         match value {
             "top" => SnapEdge::Top,
-
             "left" => SnapEdge::Left,
-
             "right" => SnapEdge::Right,
-
             _ => SnapEdge::None,
         }
     }
 
+    /// 返回当前吸附边对应的数据库标识。
     pub fn as_db(self) -> &'static str {
         match self {
             SnapEdge::None => "none",
-
             SnapEdge::Top => "top",
-
             SnapEdge::Left => "left",
-
             SnapEdge::Right => "right",
         }
     }
 }
 
-#[derive(Clone, Copy)]
-
-struct WorkArea {
-    x: f64,
-
-    y: f64,
-
-    width: f64,
-
-    height: f64,
-}
-
-impl WorkArea {
-    fn right(&self) -> f64 {
-        self.x + self.width
-    }
-
-    fn bottom(&self) -> f64 {
-        self.y + self.height
-    }
+/// 位置使用屏幕物理像素，尺寸始终是完整面板的逻辑像素，手柄不参与持久化。
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowLayout {
+    pub position: PhysicalPosition<i32>,
+    pub size: LogicalSize<f64>,
+    pub visible: bool,
+    pub edge: SnapEdge,
+    pub anchor: f64,
+    pub expanded: bool,
 }
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-
 pub struct DockViewState {
-    pub mode: String,
-
+    pub mode: &'static str,
     pub edge: Option<SnapEdge>,
 }
 
-fn scale_factor(window: &WebviewWindow) -> Result<f64, String> {
-    window.scale_factor().map_err(|e| e.to_string())
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Gesture {
+    Move,
+    Resize,
 }
 
-fn dock_icon_logical(edge: SnapEdge) -> (f64, f64) {
-    match edge {
-        SnapEdge::Top => (DOCK_ICON_ALONG, DOCK_ICON_CROSS),
+#[derive(Clone, Copy)]
+struct Bounds {
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+}
 
-        SnapEdge::Left | SnapEdge::Right => (DOCK_ICON_CROSS, DOCK_ICON_ALONG),
+impl Bounds {
+    /// 读取指定窗口所在显示器的物理工作区，返回边界或查询错误。
+    fn work_area(window: &WebviewWindow) -> Result<Self, String> {
+        let monitor = window
+            .current_monitor()
+            .map_err(|e| e.to_string())?
+            .ok_or("无法获取显示器")?;
+        let area = monitor.work_area();
+        Ok(Self {
+            position: area.position,
+            size: area.size,
+        })
+    }
 
-        SnapEdge::None => (DOCK_ICON_ALONG, DOCK_ICON_CROSS),
+    /// 计算窗口相对工作区左上角的偏移，返回横纵物理像素。
+    fn offsets(&self, area: &Self) -> (f64, f64) {
+        (
+            f64::from(self.position.x) - f64::from(area.position.x),
+            f64::from(self.position.y) - f64::from(area.position.y),
+        )
+    }
+
+    /// 返回当前窗口在指定工作区内距吸附边的有符号距离，负值表示越界。
+    fn distance(&self, edge: SnapEdge, area: &Self) -> f64 {
+        let (x, y) = self.offsets(area);
+        match edge {
+            SnapEdge::Top => y,
+            SnapEdge::Left => x,
+            SnapEdge::Right => f64::from(area.size.width) - x - f64::from(self.size.width),
+            SnapEdge::None => f64::INFINITY,
+        }
+    }
+
+    /// 从工作区的上、左、右边缘中返回阈值内最近的一条，无匹配时返回 None 边。
+    fn nearest_edge(&self, area: &Self) -> SnapEdge {
+        [SnapEdge::Top, SnapEdge::Left, SnapEdge::Right]
+            .into_iter()
+            .filter(|&edge| self.distance(edge, area) <= SNAP_THRESHOLD)
+            .min_by(|&a, &b| self.distance(a, area).total_cmp(&self.distance(b, area)))
+            .unwrap_or(SnapEdge::None)
+    }
+
+    /// 按指定吸附边求窗口中心相对工作区起点的距离，返回物理像素。
+    fn anchor(&self, edge: SnapEdge, area: &Self) -> f64 {
+        let (x, y) = self.offsets(area);
+        if edge == SnapEdge::Top {
+            x + f64::from(self.size.width) / 2.0
+        } else {
+            y + f64::from(self.size.height) / 2.0
+        }
+    }
+
+    /// 根据吸附边、中心锚点和目标物理尺寸返回工作区内的窗口左上角。
+    fn dock_position(
+        &self,
+        edge: SnapEdge,
+        anchor: f64,
+        size: PhysicalSize<u32>,
+    ) -> PhysicalPosition<i32> {
+        // 高 DPI 或小屏幕下，面板可能比工作区大，至少保留标题栏可见。
+        let max_x = f64::from(self.size.width.saturating_sub(size.width));
+        let max_y = f64::from(self.size.height.saturating_sub(size.height));
+        let (x, y) = match edge {
+            SnapEdge::Top => (
+                (anchor - f64::from(size.width) / 2.0).clamp(0.0, max_x),
+                0.0,
+            ),
+            SnapEdge::Left | SnapEdge::Right => (
+                if edge == SnapEdge::Right { max_x } else { 0.0 },
+                (anchor - f64::from(size.height) / 2.0).clamp(0.0, max_y),
+            ),
+            SnapEdge::None => (0.0, 0.0),
+        };
+        PhysicalPosition::new(
+            self.position.x + x.round() as i32,
+            self.position.y + y.round() as i32,
+        )
     }
 }
 
-fn dock_icon_physical(window: &WebviewWindow, edge: SnapEdge) -> Result<(f64, f64), String> {
-    let scale = scale_factor(window)?;
-
-    let (w, h) = dock_icon_logical(edge);
-
-    Ok((w * scale, h * scale))
-}
-
-fn dock_icon_along_physical(window: &WebviewWindow) -> Result<f64, String> {
-    Ok(DOCK_ICON_ALONG * scale_factor(window)?)
-}
-
-fn work_area(window: &WebviewWindow) -> Result<WorkArea, String> {
-    let monitor = window
-        .current_monitor()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "无法获取显示器".to_string())?;
-
-    let area = monitor.work_area();
-
-    Ok(WorkArea {
-        x: area.position.x as f64,
-
-        y: area.position.y as f64,
-
-        width: area.size.width as f64,
-
-        height: area.size.height as f64,
-    })
-}
-
-fn window_outer(window: &WebviewWindow) -> Result<(f64, f64, f64, f64), String> {
-    let pos = window.outer_position().map_err(|e| e.to_string())?;
-
-    let size = window.outer_size().map_err(|e| e.to_string())?;
-
-    Ok((
-        pos.x as f64,
-        pos.y as f64,
-        size.width as f64,
-        size.height as f64,
-    ))
-}
-
-fn clamp_anchor(edge: SnapEdge, anchor: f64, area: &WorkArea, panel_size: f64) -> f64 {
-    let half = panel_size / 2.0;
-
-    match edge {
-        SnapEdge::Top => anchor.clamp(half, area.width - half),
-
-        SnapEdge::Left | SnapEdge::Right => anchor.clamp(half, area.height - half),
-
-        SnapEdge::None => anchor,
+impl WindowLayout {
+    /// 返回当前布局是否显示为固定尺寸的贴边手柄。
+    fn collapsed(&self) -> bool {
+        self.edge != SnapEdge::None && !self.expanded
     }
-}
 
-fn collapsed_position(
-    edge: SnapEdge,
-
-    anchor: f64,
-
-    area: &WorkArea,
-
-    icon_w: f64,
-
-    icon_h: f64,
-) -> (f64, f64) {
-    let along = if edge == SnapEdge::Top {
-        icon_w
-    } else {
-        icon_h
-    };
-
-    let anchor = clamp_anchor(edge, anchor, area, along);
-
-    match edge {
-        SnapEdge::Left => (area.x, area.y + anchor - icon_h / 2.0),
-
-        SnapEdge::Right => (area.right() - icon_w, area.y + anchor - icon_h / 2.0),
-
-        SnapEdge::Top => (area.x + anchor - icon_w / 2.0, area.y),
-
-        SnapEdge::None => (area.x, area.y),
+    /// 返回当前布局对应的前端显示模式及吸附边。
+    pub fn view(&self) -> DockViewState {
+        let mode = if self.edge == SnapEdge::None {
+            "normal"
+        } else if self.expanded {
+            "expanded"
+        } else {
+            "docked"
+        };
+        DockViewState {
+            mode,
+            edge: (self.edge != SnapEdge::None).then_some(self.edge),
+        }
     }
-}
 
-fn expanded_position(
-    edge: SnapEdge,
+    /// 返回当前模式应显示的逻辑尺寸，贴边手柄按边缘方向旋转。
+    fn display_size(&self) -> LogicalSize<f64> {
+        if !self.collapsed() {
+            self.size
+        } else if self.edge == SnapEdge::Top {
+            LogicalSize::new(DOCK_ICON_ALONG, DOCK_ICON_CROSS)
+        } else {
+            LogicalSize::new(DOCK_ICON_CROSS, DOCK_ICON_ALONG)
+        }
+    }
 
-    anchor: f64,
-
-    area: &WorkArea,
-
-    width: f64,
-
-    height: f64,
-) -> (f64, f64) {
-    let along_size = if edge == SnapEdge::Top { width } else { height };
-
-    let anchor = clamp_anchor(edge, anchor, area, along_size);
-
-    match edge {
-        SnapEdge::Left => {
-            let y = (area.y + anchor - height / 2.0).clamp(area.y, area.bottom() - height);
-
-            (area.x, y)
+    /// 根据手势、最终物理边界、工作区和显示缩放比更新布局，无返回值。
+    fn finish(&mut self, gesture: Gesture, bounds: Bounds, area: &Bounds, scale: f64) {
+        match gesture {
+            Gesture::Resize => {
+                if self.collapsed() {
+                    return;
+                }
+                // 从上边或左边缩放也会移动原点，只有移动手势才允许改变吸附边。
+                let size = bounds.size.to_logical::<f64>(scale);
+                self.size = config::panel_size(size.width, size.height);
+            }
+            Gesture::Move => {
+                if self.edge == SnapEdge::None {
+                    self.edge = bounds.nearest_edge(area);
+                } else if bounds.distance(self.edge, area).abs() > SNAP_THRESHOLD {
+                    self.edge = SnapEdge::None;
+                    self.expanded = false;
+                }
+            }
         }
 
-        SnapEdge::Right => {
-            let y = (area.y + anchor - height / 2.0).clamp(area.y, area.bottom() - height);
+        if self.edge == SnapEdge::None {
+            self.position = bounds.position;
+            self.anchor = 0.0;
+        } else {
+            self.anchor = bounds.anchor(self.edge, area);
+        }
+    }
 
-            (area.right() - width, y)
+    /// 将布局应用到主窗口。首次恢复或切换手柄时重设原生缩放约束，返回应用结果。
+    fn apply(&self, window: &WebviewWindow, update_constraints: bool) -> Result<(), String> {
+        if update_constraints {
+            let constraints = if self.collapsed() {
+                tauri::WindowSizeConstraints::default()
+            } else {
+                config::panel_constraints()
+            };
+            window
+                .set_size_constraints(constraints)
+                .map_err(|e| e.to_string())?;
+            window
+                .set_resizable(!self.collapsed())
+                .map_err(|e| e.to_string())?;
         }
 
-        SnapEdge::Top => {
-            let x = (area.x + anchor - width / 2.0).clamp(area.x, area.right() - width);
-
-            (x, area.y)
-        }
-
-        SnapEdge::None => (area.x, area.y),
+        let size = self.display_size();
+        let position = if self.edge == SnapEdge::None {
+            self.position
+        } else {
+            let scale = window.scale_factor().map_err(|e| e.to_string())?;
+            Bounds::work_area(window)?.dock_position(
+                self.edge,
+                self.anchor,
+                size.to_physical(scale),
+            )
+        };
+        window.set_size(size).map_err(|e| e.to_string())?;
+        window.set_position(position).map_err(|e| e.to_string())
     }
 }
 
-fn set_window_rect(window: &WebviewWindow, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
-    window
-        .set_size(tauri::LogicalSize::new(w, h))
-        .map_err(|e| e.to_string())?;
-
-    window
-        .set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))
-        .map_err(|e| e.to_string())?;
-
+/// 按数据库布局恢复指定主窗口的尺寸、位置及可见性，返回初始化结果。
+pub fn restore_on_startup(window: &WebviewWindow, state: &AppState) -> Result<(), String> {
+    let layout = db::get_layout(state).map_err(|e| e.to_string())?;
+    layout.apply(window, true)?;
+    if layout.visible {
+        window.show().map_err(|e| e.to_string())?;
+        window.set_focus().map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
-fn apply_collapsed(
-    window: &WebviewWindow,
-
-    edge: SnapEdge,
-
-    anchor: f64,
-
-    area: &WorkArea,
-) -> Result<(), String> {
-    let (logical_w, logical_h) = dock_icon_logical(edge);
-
-    let (icon_w, icon_h) = dock_icon_physical(window, edge)?;
-
-    let (x, y) = collapsed_position(edge, anchor, area, icon_w, icon_h);
-
-    set_window_rect(window, x, y, logical_w, logical_h)
-}
-
-fn apply_expanded(
-    window: &WebviewWindow,
-
-    edge: SnapEdge,
-
-    anchor: f64,
-
-    area: &WorkArea,
-
-    cfg: &config::AppConfig,
-) -> Result<(), String> {
-    let scale = scale_factor(window)?;
-
-    let physical_w = cfg.window_width * scale;
-
-    let physical_h = cfg.window_height * scale;
-
-    let (x, y) = expanded_position(edge, anchor, area, physical_w, physical_h);
-
-    set_window_rect(window, x, y, cfg.window_width, cfg.window_height)
-}
-
-fn detect_snap_edge(x: f64, y: f64, w: f64, h: f64, area: &WorkArea) -> Option<(SnapEdge, f64)> {
-    let dist_top = y - area.y;
-
-    let dist_left = x - area.x;
-
-    let dist_right = area.right() - (x + w);
-
-    let mut best: Option<(SnapEdge, f64, f64)> = None;
-
-    let mut consider = |edge: SnapEdge, dist: f64, anchor: f64| {
-        if dist <= SNAP_THRESHOLD {
-            if best.is_none() || dist < best.unwrap().2 {
-                best = Some((edge, anchor, dist));
-            }
-        }
+/// 结算主窗口的一次原生移动或缩放，返回布局保存和视图同步结果。
+pub fn finish_gesture(window: &WebviewWindow, gesture: Gesture) -> Result<(), String> {
+    let state = window.state::<AppState>();
+    let mut layout = db::get_layout(&state).map_err(|e| e.to_string())?;
+    let before = layout.clone();
+    let bounds = Bounds {
+        position: window.outer_position().map_err(|e| e.to_string())?,
+        size: window.inner_size().map_err(|e| e.to_string())?,
     };
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    layout.finish(gesture, bounds, &Bounds::work_area(window)?, scale);
 
-    consider(SnapEdge::Top, dist_top, x + w / 2.0 - area.x);
-
-    consider(SnapEdge::Left, dist_left, y + h / 2.0 - area.y);
-
-    consider(SnapEdge::Right, dist_right, y + h / 2.0 - area.y);
-
-    best.map(|(edge, anchor, _)| (edge, anchor))
-}
-
-fn is_near_snap_edge(edge: SnapEdge, x: f64, y: f64, w: f64, _h: f64, area: &WorkArea) -> bool {
-    match edge {
-        SnapEdge::Top => (y - area.y).abs() <= SNAP_THRESHOLD,
-
-        SnapEdge::Left => (x - area.x).abs() <= SNAP_THRESHOLD,
-
-        SnapEdge::Right => (area.right() - (x + w)).abs() <= SNAP_THRESHOLD,
-
-        SnapEdge::None => false,
+    // 浮动面板已由系统调整完毕。贴边时对齐锚点，脱离手柄时恢复面板尺寸。
+    if layout.edge != SnapEdge::None || before.collapsed() {
+        layout.apply(window, before.collapsed() != layout.collapsed())?;
     }
-}
-
-fn is_at_collapsed_position(
-    edge: SnapEdge,
-
-    anchor: f64,
-
-    area: &WorkArea,
-
-    icon_w: f64,
-
-    icon_h: f64,
-
-    x: f64,
-
-    y: f64,
-) -> bool {
-    let (expected_x, expected_y) = collapsed_position(edge, anchor, area, icon_w, icon_h);
-
-    (x - expected_x).abs() <= POSITION_TOLERANCE && (y - expected_y).abs() <= POSITION_TOLERANCE
-}
-
-fn is_at_expanded_position(
-    edge: SnapEdge,
-
-    anchor: f64,
-
-    area: &WorkArea,
-
-    physical_w: f64,
-
-    physical_h: f64,
-
-    x: f64,
-
-    y: f64,
-) -> bool {
-    let (expected_x, expected_y) = expanded_position(edge, anchor, area, physical_w, physical_h);
-
-    (x - expected_x).abs() <= POSITION_TOLERANCE && (y - expected_y).abs() <= POSITION_TOLERANCE
-}
-
-pub fn view_state(edge: SnapEdge, expanded: bool) -> DockViewState {
-    let mode = match edge {
-        SnapEdge::None => "normal".to_string(),
-
-        _ if expanded => "expanded".to_string(),
-
-        _ => "docked".to_string(),
-    };
-
-    DockViewState {
-        mode,
-
-        edge: if edge == SnapEdge::None {
-            None
-        } else {
-            Some(edge)
-        },
-    }
-}
-
-pub fn restore_on_startup(
-    window: &WebviewWindow,
-    state: &AppState,
-) -> Result<DockViewState, String> {
-    let (_, _, _, edge_str, anchor, expanded) =
-        crate::db::get_window_state(state).map_err(|e| e.to_string())?;
-
-    let edge = SnapEdge::from_db(&edge_str);
-
-    if edge == SnapEdge::None {
-        return Ok(view_state(SnapEdge::None, false));
-    }
-
-    let cfg = crate::db::get_settings(state).map_err(|e| e.to_string())?;
-
-    let area = work_area(window)?;
-
-    if expanded {
-        apply_expanded(window, edge, anchor, &area, &cfg)?;
-    } else {
-        apply_collapsed(window, edge, anchor, &area)?;
-    }
-
-    Ok(view_state(edge, expanded))
-}
-
-pub fn finish_window_drag(
-    window: &WebviewWindow,
-    state: &AppState,
-) -> Result<DockViewState, String> {
-    let cfg = crate::db::get_settings(state).map_err(|e| e.to_string())?;
-
-    let area = work_area(window)?;
-
-    let (_, _, visible, edge_str, anchor, expanded) =
-        crate::db::get_window_state(state).map_err(|e| e.to_string())?;
-
-    let current_edge = SnapEdge::from_db(&edge_str);
-
-    let (wx, wy, ww, wh) = window_outer(window)?;
-
-    let (collapsed_w, collapsed_h) = dock_icon_physical(window, current_edge)?;
-
-    let along_collapsed = dock_icon_along_physical(window)?;
-
-    let scale = scale_factor(window)?;
-
-    let physical_w = cfg.window_width * scale;
-
-    let physical_h = cfg.window_height * scale;
-
-    if current_edge != SnapEdge::None {
-        if is_near_snap_edge(current_edge, wx, wy, ww, wh, &area) {
-            if expanded {
-                if is_at_expanded_position(
-                    current_edge,
-                    anchor,
-                    &area,
-                    physical_w,
-                    physical_h,
-                    wx,
-                    wy,
-                ) {
-                    return Ok(view_state(current_edge, true));
-                }
-            } else if is_at_collapsed_position(
-                current_edge,
-                anchor,
-                &area,
-                collapsed_w,
-                collapsed_h,
-                wx,
-                wy,
-            ) {
-                return Ok(view_state(current_edge, false));
-            }
-
-            let new_anchor = match current_edge {
-                SnapEdge::Left | SnapEdge::Right => wy + wh / 2.0 - area.y,
-
-                SnapEdge::Top => wx + ww / 2.0 - area.x,
-
-                SnapEdge::None => anchor,
-            };
-
-            let clamp_size = if expanded {
-                if current_edge == SnapEdge::Top {
-                    physical_w
-                } else {
-                    physical_h
-                }
-            } else {
-                along_collapsed
-            };
-
-            let new_anchor = clamp_anchor(current_edge, new_anchor, &area, clamp_size);
-
-            crate::db::save_dock_state(state, current_edge, new_anchor, expanded)
+    if layout != before {
+        db::save_layout(&state, &layout).map_err(|e| e.to_string())?;
+        if layout.edge != before.edge {
+            window
+                .emit("dock-state-changed", layout.view())
                 .map_err(|e| e.to_string())?;
-
-            if expanded {
-                apply_expanded(window, current_edge, new_anchor, &area, &cfg)?;
-            } else {
-                apply_collapsed(window, current_edge, new_anchor, &area)?;
-            }
-
-            return Ok(view_state(current_edge, expanded));
         }
-
-        crate::db::save_dock_state(state, SnapEdge::None, 0.0, false).map_err(|e| e.to_string())?;
-
-        crate::db::save_window_state(state, wx, wy, visible).map_err(|e| e.to_string())?;
-
-        set_window_rect(window, wx, wy, cfg.window_width, cfg.window_height)?;
-
-        return Ok(view_state(SnapEdge::None, false));
     }
-
-    if let Some((edge, anchor)) = detect_snap_edge(wx, wy, ww, wh, &area) {
-        let anchor = clamp_anchor(edge, anchor, &area, along_collapsed);
-
-        crate::db::save_dock_state(state, edge, anchor, false).map_err(|e| e.to_string())?;
-
-        apply_collapsed(window, edge, anchor, &area)?;
-
-        return Ok(view_state(edge, false));
-    }
-
-    crate::db::save_window_state(state, wx, wy, visible).map_err(|e| e.to_string())?;
-
-    Ok(view_state(SnapEdge::None, false))
+    Ok(())
 }
 
 /// 在贴边手柄与展开面板间切换。
@@ -533,59 +309,103 @@ pub fn set_expanded(
     state: &AppState,
     expanded: bool,
 ) -> Result<Option<DockViewState>, String> {
-    let (_, _, _, edge_str, anchor, current) =
-        crate::db::get_window_state(state).map_err(|e| e.to_string())?;
-    let edge = SnapEdge::from_db(&edge_str);
-    if edge == SnapEdge::None || current == expanded {
+    let mut layout = db::get_layout(state).map_err(|e| e.to_string())?;
+    if layout.edge == SnapEdge::None || layout.expanded == expanded {
         return Ok(None);
     }
-
-    let area = work_area(window)?;
     if expanded {
-        let cfg = crate::db::get_settings(state).map_err(|e| e.to_string())?;
         // 悬停本身不会激活窗口，主动获取焦点才能收到后续失焦事件。
         window.set_focus().map_err(|e| e.to_string())?;
-        apply_expanded(window, edge, anchor, &area, &cfg)?;
-    } else {
-        apply_collapsed(window, edge, anchor, &area)?;
     }
-    crate::db::save_dock_state(state, edge, anchor, expanded).map_err(|e| e.to_string())?;
-    Ok(Some(view_state(edge, expanded)))
-}
-
-pub fn apply_config_to_docked_window(
-    window: &WebviewWindow,
-
-    state: &AppState,
-
-    cfg: &config::AppConfig,
-) {
-    let Ok((_, _, _, edge_str, anchor, expanded)) = crate::db::get_window_state(state) else {
-        let _ = window.set_size(tauri::LogicalSize::new(cfg.window_width, cfg.window_height));
-
-        return;
-    };
-
-    let edge = SnapEdge::from_db(&edge_str);
-
-    if edge == SnapEdge::None {
-        let _ = window.set_size(tauri::LogicalSize::new(cfg.window_width, cfg.window_height));
-
-        return;
-    }
-
-    let Ok(area) = work_area(window) else {
-        return;
-    };
-
-    if expanded {
-        let _ = apply_expanded(window, edge, anchor, &area, cfg);
-    }
+    layout.expanded = expanded;
+    layout.apply(window, true)?;
+    db::save_layout(state, &layout).map_err(|e| e.to_string())?;
+    Ok(Some(layout.view()))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::DockFocus;
+    use super::*;
+
+    /// 以指定物理坐标和宽高构造测试矩形，返回窗口或显示器边界。
+    fn bounds(x: i32, y: i32, width: u32, height: u32) -> Bounds {
+        Bounds {
+            position: PhysicalPosition::new(x, y),
+            size: PhysicalSize::new(width, height),
+        }
+    }
+
+    /// 构造浮动态测试布局，无参数，返回完整的窗口布局。
+    fn floating() -> WindowLayout {
+        WindowLayout {
+            position: PhysicalPosition::new(100, 100),
+            size: LogicalSize::new(384.0, 540.0),
+            visible: true,
+            edge: SnapEdge::None,
+            anchor: 0.0,
+            expanded: false,
+        }
+    }
+
+    /// 验证拖左上角只改变尺寸与原点，随后拖标题栏才触发吸附。无参数和返回值。
+    #[test]
+    fn resize_near_edge_does_not_dock() {
+        let mut layout = floating();
+        let area = bounds(-1920, 0, 1920, 1080);
+        let panel = bounds(-1910, 24, 551, 725);
+        layout.finish(Gesture::Resize, panel, &area, 1.25);
+        assert_eq!(layout.edge, SnapEdge::None);
+        assert_eq!(layout.position, panel.position);
+        assert_eq!(layout.size, LogicalSize::new(440.8, 580.0));
+        layout.finish(Gesture::Move, panel, &area, 1.25);
+        assert_eq!(layout.edge, SnapEdge::Left);
+        assert_eq!(layout.display_size(), LogicalSize::new(18.0, 72.0));
+    }
+
+    /// 验证贴边面板缩放后仍对齐原边，收起、移动手柄、脱离时保留面板尺寸。无参数和返回值。
+    #[test]
+    fn expanded_resize_tracks_anchor_and_preserves_size_when_collapsed() {
+        let area = bounds(0, 0, 1920, 1080);
+        let mut layout = WindowLayout {
+            edge: SnapEdge::Right,
+            expanded: true,
+            ..floating()
+        };
+        let panel = bounds(1520, 120, 400, 600);
+        layout.finish(Gesture::Resize, panel, &area, 1.0);
+        assert_eq!(layout.anchor, 420.0);
+        assert_eq!(
+            area.dock_position(layout.edge, layout.anchor, panel.size),
+            panel.position
+        );
+
+        layout.expanded = false;
+        let handle = bounds(1902, 300, 18, 72);
+        layout.finish(Gesture::Resize, handle, &area, 1.0);
+        layout.finish(Gesture::Move, handle, &area, 1.0);
+        assert_eq!(layout.anchor, 336.0);
+        layout.finish(Gesture::Move, bounds(700, 300, 18, 72), &area, 1.0);
+        assert_eq!(layout.edge, SnapEdge::None);
+        assert_eq!(layout.display_size(), LogicalSize::new(400.0, 600.0));
+    }
+
+    /// 验证尺寸受限且小屏幕展开时保留可见的标题栏。无参数和返回值。
+    #[test]
+    fn panel_bounds_and_small_work_area_are_safe() {
+        assert_eq!(
+            config::panel_size(1.0, 900.0),
+            LogicalSize::new(300.0, 860.0)
+        );
+        assert_eq!(
+            config::panel_size(900.0, 1.0),
+            LogicalSize::new(640.0, 380.0)
+        );
+        let area = bounds(0, 40, 800, 600);
+        let size = PhysicalSize::new(960, 1290);
+        for edge in [SnapEdge::Top, SnapEdge::Right, SnapEdge::Left] {
+            assert_eq!(area.dock_position(edge, 250.0, size), area.position);
+        }
+    }
 
     /// 验证一次失焦只处理一次，重新激活会取消待处理的失焦。无参数和返回值。
     #[test]

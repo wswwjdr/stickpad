@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { DEFAULT_CONFIG, getConfig, resetSettings, saveSettings } from "../api/config";
-import type { AppConfig, SaveSettingsInput } from "../types";
+import type { AppConfig } from "../types";
 
 /**
- * 管理应用配置状态（窗口尺寸、透明度与三主题），所有写操作均以返回值直接更新状态。
+ * 管理应用配置状态（透明度与主题），所有写操作均以返回值直接更新状态。
  *
  * @returns 配置状态及保存、重置、全量替换方法
  */
@@ -23,7 +23,7 @@ export function useAppConfig() {
    * @param input 待保存配置
    * @returns 生效后的配置
    */
-  const save = useCallback(async (input: SaveSettingsInput) => {
+  const save = useCallback(async (input: AppConfig) => {
     const updated = await saveSettings(input);
     setConfig(updated);
     return updated;

@@ -1,3 +1,7 @@
+use crate::{
+    config,
+    dock::{SnapEdge, WindowLayout},
+};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -5,12 +9,11 @@ use std::sync::Mutex;
 
 pub struct AppState {
     pub db: Mutex<Connection>,
-    pub move_generation: Mutex<u64>,
     pub dock_focus: Mutex<crate::dock::DockFocus>,
 }
 
 impl AppState {
-    /// 打开本地 SQLite 并初始化 notes / groups / window_state / settings 表。
+    /// 打开本地 SQLite 并初始化 notes / groups / window_layout / settings 表。
     ///
     /// `db_path`: 数据库文件路径。
     ///
@@ -33,32 +36,32 @@ impl AppState {
                 name TEXT NOT NULL UNIQUE,
                 sort_order INTEGER NOT NULL DEFAULT 0
             );
-            CREATE TABLE IF NOT EXISTS window_state (
+            CREATE TABLE IF NOT EXISTS window_layout (
                 id INTEGER PRIMARY KEY,
-                x REAL NOT NULL DEFAULT 100,
-                y REAL NOT NULL DEFAULT 100,
+                x INTEGER NOT NULL DEFAULT 100,
+                y INTEGER NOT NULL DEFAULT 100,
+                width REAL NOT NULL,
+                height REAL NOT NULL,
                 visible INTEGER NOT NULL DEFAULT 0,
                 snap_edge TEXT NOT NULL DEFAULT 'none',
-                dock_anchor REAL NOT NULL DEFAULT 100,
+                dock_anchor REAL NOT NULL DEFAULT 0,
                 dock_expanded INTEGER NOT NULL DEFAULT 0
             );
-            INSERT OR IGNORE INTO window_state (id, x, y, visible, snap_edge, dock_anchor, dock_expanded)
-                VALUES (1, 100, 100, 0, 'none', 100, 0);
             CREATE TABLE IF NOT EXISTS settings (
                 id INTEGER PRIMARY KEY,
-                window_width REAL NOT NULL DEFAULT 384,
-                window_height REAL NOT NULL DEFAULT 540,
                 window_opacity REAL NOT NULL DEFAULT 0.95,
                 dock_opacity REAL NOT NULL DEFAULT 0.72,
                 theme TEXT NOT NULL DEFAULT 'light'
             );
-            INSERT OR IGNORE INTO settings (id, window_width, window_height, window_opacity, dock_opacity, theme)
-                VALUES (1, 384, 540, 0.95, 0.72, 'light');
+            INSERT OR IGNORE INTO settings (id) VALUES (1);
             ",
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO window_layout (id, width, height) VALUES (1, ?1, ?2)",
+            params![config::DEFAULT_WINDOW_WIDTH, config::DEFAULT_WINDOW_HEIGHT],
         )?;
         Ok(Self {
             db: Mutex::new(conn),
-            move_generation: Mutex::new(0),
             dock_focus: Mutex::default(),
         })
     }
@@ -132,20 +135,22 @@ fn get_note_by_id(conn: &Connection, id: i64) -> rusqlite::Result<Note> {
     )
 }
 
+/// 将数据库中的主题标识转换为主题枚举，未知标识返回列错误。
 fn theme_from_db(value: String) -> rusqlite::Result<crate::config::Theme> {
     match value.as_str() {
         "light" => Ok(crate::config::Theme::Light),
         "dark" => Ok(crate::config::Theme::Dark),
         "paper" => Ok(crate::config::Theme::Paper),
         _ => Err(rusqlite::Error::InvalidColumnType(
-            5,
+            2,
             "theme".to_string(),
             rusqlite::types::Type::Text,
         )),
     }
 }
 
-pub fn theme_as_db(theme: &crate::config::Theme) -> &'static str {
+/// 将主题枚举映射为数据库标识并返回。
+fn theme_as_db(theme: &crate::config::Theme) -> &'static str {
     match theme {
         crate::config::Theme::Light => "light",
         crate::config::Theme::Dark => "dark",
@@ -584,79 +589,85 @@ pub fn delete_group(state: &AppState, id: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub fn save_window_state(state: &AppState, x: f64, y: f64, visible: bool) -> rusqlite::Result<()> {
+/// 只更新托盘显隐状态，避免把贴边手柄的位置写入浮动布局。
+/// 参数为应用状态与是否显示，返回数据库写入结果。
+pub fn save_visibility(state: &AppState, visible: bool) -> rusqlite::Result<()> {
     let conn = state.db.lock().unwrap();
     conn.execute(
-        "UPDATE window_state SET x = ?1, y = ?2, visible = ?3 WHERE id = 1",
-        params![x, y, visible as i32],
+        "UPDATE window_layout SET visible = ?1 WHERE id = 1",
+        [visible],
     )?;
     Ok(())
 }
 
-pub fn save_dock_state(
-    state: &AppState,
-    edge: crate::dock::SnapEdge,
-    anchor: f64,
-    expanded: bool,
-) -> rusqlite::Result<()> {
+/// 将布局中的浮动位置、面板逻辑尺寸和吸附状态一次写入应用数据库，返回写入结果。
+pub fn save_layout(state: &AppState, layout: &WindowLayout) -> rusqlite::Result<()> {
     let conn = state.db.lock().unwrap();
     conn.execute(
-        "UPDATE window_state SET snap_edge = ?1, dock_anchor = ?2, dock_expanded = ?3 WHERE id = 1",
-        params![edge.as_db(), anchor, expanded as i32],
-    )?;
-    Ok(())
-}
-
-pub fn get_window_state(state: &AppState) -> rusqlite::Result<(f64, f64, bool, String, f64, bool)> {
-    let conn = state.db.lock().unwrap();
-    conn.query_row(
-        "SELECT x, y, visible, snap_edge, dock_anchor, dock_expanded FROM window_state WHERE id = 1",
-        [],
-        |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get::<_, i32>(2)? != 0,
-                row.get(3)?,
-                row.get(4)?,
-                row.get::<_, i32>(5)? != 0,
-            ))
-        },
-    )
-}
-
-pub fn get_settings(state: &AppState) -> rusqlite::Result<crate::config::AppConfig> {
-    let conn = state.db.lock().unwrap();
-    conn.query_row(
-        "SELECT window_width, window_height, window_opacity, dock_opacity, theme FROM settings WHERE id = 1",
-        [],
-        |row| {
-            Ok(crate::config::AppConfig {
-                window_width: row.get(0)?,
-                window_height: row.get(1)?,
-                window_opacity: row.get(2)?,
-                dock_opacity: row.get(3)?,
-                theme: theme_from_db(row.get(4)?)?,
-            })
-        },
-    )
-}
-
-pub fn save_settings(state: &AppState, cfg: &crate::config::AppConfig) -> rusqlite::Result<()> {
-    let conn = state.db.lock().unwrap();
-    conn.execute(
-        "UPDATE settings SET window_width = ?1, window_height = ?2, window_opacity = ?3, dock_opacity = ?4, theme = ?5 WHERE id = 1",
+        "UPDATE window_layout SET x = ?1, y = ?2, width = ?3, height = ?4,
+            snap_edge = ?5, dock_anchor = ?6, dock_expanded = ?7 WHERE id = 1",
         params![
-            cfg.window_width,
-            cfg.window_height,
-            cfg.window_opacity,
-            cfg.dock_opacity,
-            theme_as_db(&cfg.theme),
+            layout.position.x,
+            layout.position.y,
+            layout.size.width,
+            layout.size.height,
+            layout.edge.as_db(),
+            layout.anchor,
+            layout.expanded,
         ],
     )?;
     Ok(())
 }
 
+/// 从应用数据库读取主窗口布局，返回完整布局或查询错误。
+pub fn get_layout(state: &AppState) -> rusqlite::Result<WindowLayout> {
+    let conn = state.db.lock().unwrap();
+    conn.query_row(
+        "SELECT x, y, width, height, visible, snap_edge, dock_anchor, dock_expanded
+         FROM window_layout WHERE id = 1",
+        [],
+        |row| {
+            Ok(WindowLayout {
+                position: tauri::PhysicalPosition::new(row.get(0)?, row.get(1)?),
+                size: config::panel_size(row.get(2)?, row.get(3)?),
+                visible: row.get(4)?,
+                edge: SnapEdge::from_db(&row.get::<_, String>(5)?),
+                anchor: row.get(6)?,
+                expanded: row.get(7)?,
+            })
+        },
+    )
+}
+
+/// 读取应用状态中的主题和透明度，返回外观配置或数据库错误。
+pub fn get_settings(state: &AppState) -> rusqlite::Result<config::AppConfig> {
+    let conn = state.db.lock().unwrap();
+    conn.query_row(
+        "SELECT window_opacity, dock_opacity, theme FROM settings WHERE id = 1",
+        [],
+        |row| {
+            Ok(config::AppConfig {
+                window_opacity: row.get(0)?,
+                dock_opacity: row.get(1)?,
+                theme: theme_from_db(row.get(2)?)?,
+            })
+        },
+    )
+}
+
+/// 把外观配置写入指定连接或导入事务，返回数据库写入结果。
+pub fn write_settings(conn: &Connection, cfg: &config::AppConfig) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE settings SET window_opacity = ?1, dock_opacity = ?2, theme = ?3 WHERE id = 1",
+        params![cfg.window_opacity, cfg.dock_opacity, theme_as_db(&cfg.theme)],
+    )?;
+    Ok(())
+}
+
+/// 将给定外观配置保存到应用数据库，返回写入结果。
+pub fn save_settings(state: &AppState, cfg: &config::AppConfig) -> rusqlite::Result<()> {
+    write_settings(&state.db.lock().unwrap(), cfg)
+}
 
 #[derive(Clone)]
 pub struct BackupNoteRow {
@@ -750,12 +761,31 @@ mod tests {
         (AppState::new(path.clone()).unwrap(), path)
     }
 
+    /// 验证重启恢复位置和逻辑尺寸，切换显隐或重置外观不影响布局。无参数和返回值。
+    #[test]
+    fn window_layout_survives_restart_and_settings_reset() {
+        let (state, path) = create_state();
+        let mut layout = get_layout(&state).unwrap();
+        assert_eq!(layout.size, tauri::LogicalSize::new(384.0, 540.0));
+        layout.position = tauri::PhysicalPosition::new(-520, 65);
+        layout.size = tauri::LogicalSize::new(417.6, 566.4);
+        save_layout(&state, &layout).unwrap();
+        save_visibility(&state, true).unwrap();
+        save_settings(&state, &config::AppConfig::default()).unwrap();
+        drop(state);
+
+        let state = AppState::new(path.clone()).unwrap();
+        layout.visible = true;
+        assert_eq!(get_layout(&state).unwrap(), layout);
+        drop(state);
+        fs::remove_file(path).unwrap();
+    }
+
+    /// 验证外观默认值和三种主题的读写。无参数和返回值。
     #[test]
     fn settings_default_and_three_themes_roundtrip() {
         let (state, path) = create_state();
         let defaults = get_settings(&state).unwrap();
-        assert_eq!(defaults.window_width, 384.0);
-        assert_eq!(defaults.window_height, 540.0);
         assert_eq!(defaults.theme, crate::config::Theme::Light);
 
         for theme in [

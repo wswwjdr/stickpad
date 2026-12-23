@@ -2,6 +2,8 @@ mod backup;
 mod config;
 mod db;
 mod dock;
+#[cfg(windows)]
+mod window_gesture;
 
 use db::{AppState, Group, Note, NoteGroupScope};
 use dock::DockViewState;
@@ -9,45 +11,8 @@ use serde::Deserialize;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager, PhysicalPosition, WindowEvent,
+    Emitter, Manager, WindowEvent,
 };
-
-const DOCK_SNAP_DEBOUNCE_MS: u64 = 200;
-
-/// 在停止移动后再结算吸附。IME 组字期间的伪 Moved 不结算，避免拼音候选框把窗口吸成图标。
-///
-/// `app`: 当前应用句柄，用于取主窗口与共享状态。
-///
-/// 无返回值；找不到状态或窗口时直接返回。
-fn schedule_dock_snap_check(app: &tauri::AppHandle) {
-    let Some(state) = app.try_state::<AppState>() else {
-        return;
-    };
-    let mut gen = state.move_generation.lock().unwrap();
-    *gen += 1;
-    let token = *gen;
-    drop(gen);
-
-    let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(DOCK_SNAP_DEBOUNCE_MS));
-        let Some(state) = app.try_state::<AppState>() else {
-            return;
-        };
-        if *state.move_generation.lock().unwrap() != token {
-            return;
-        }
-        if state.dock_focus.lock().unwrap().composing {
-            return;
-        }
-        let Some(window) = app.get_webview_window("main") else {
-            return;
-        };
-        if let Ok(view) = dock::finish_window_drag(&window, &state) {
-            let _ = window.emit("dock-state-changed", view);
-        }
-    });
-}
 
 /// 处理尚未取消的主窗口失焦。系统文件对话框会禁用父窗口，此时保留面板。
 ///
@@ -299,62 +264,37 @@ fn get_config(state: tauri::State<AppState>) -> Result<config::AppConfig, String
     db::get_settings(&state).map_err(|e| e.to_string())
 }
 
+/// 将窗口与手柄透明度、主题保存到应用状态，返回校验后的外观配置或写入错误。
 #[tauri::command]
 fn save_settings(
-    app: tauri::AppHandle,
     state: tauri::State<AppState>,
-    window_width: f64,
-    window_height: f64,
     window_opacity: f64,
     dock_opacity: f64,
     theme: config::Theme,
 ) -> Result<config::AppConfig, String> {
     let cfg = config::AppConfig {
-        window_width: config::clamp_window_width(window_width),
-        window_height: config::clamp_window_height(window_height),
         window_opacity: config::clamp_window_opacity(window_opacity),
         dock_opacity: config::clamp_window_opacity(dock_opacity),
         theme,
     };
-
     db::save_settings(&state, &cfg).map_err(|e| e.to_string())?;
-    if let Some(window) = app.get_webview_window("main") {
-        dock::apply_config_to_docked_window(&window, &state, &cfg);
-    }
-
     Ok(cfg)
 }
 
+/// 将应用外观重置为默认值，返回默认配置或写入错误。
 #[tauri::command]
-fn reset_settings(
-    app: tauri::AppHandle,
-    state: tauri::State<AppState>,
-) -> Result<config::AppConfig, String> {
+fn reset_settings(state: tauri::State<AppState>) -> Result<config::AppConfig, String> {
     let cfg = config::AppConfig::default();
     db::save_settings(&state, &cfg).map_err(|e| e.to_string())?;
-    if let Some(window) = app.get_webview_window("main") {
-        dock::apply_config_to_docked_window(&window, &state, &cfg);
-    }
     Ok(cfg)
 }
 
+/// 从应用状态读取主窗口布局，返回前端吸附视图或查询错误。
 #[tauri::command]
 fn get_dock_state(state: tauri::State<AppState>) -> Result<DockViewState, String> {
-    let (_, _, _, edge_str, _, expanded) =
-        db::get_window_state(&state).map_err(|e| e.to_string())?;
-    let edge = dock::SnapEdge::from_db(&edge_str);
-    Ok(dock::view_state(edge, expanded))
-}
-
-#[tauri::command]
-fn finish_window_drag(
-    app: tauri::AppHandle,
-    state: tauri::State<AppState>,
-) -> Result<DockViewState, String> {
-    let window = app
-        .get_webview_window("main")
-        .ok_or_else(|| "找不到主窗口".to_string())?;
-    dock::finish_window_drag(&window, &state)
+    db::get_layout(&state)
+        .map(|layout| layout.view())
+        .map_err(|e| e.to_string())
 }
 
 /// 悬停时展开贴边面板，并向前端发布变更。
@@ -371,12 +311,7 @@ fn expand_dock(
     Ok(())
 }
 
-fn apply_window_size(window: &tauri::WebviewWindow, state: &AppState) {
-    if let Ok(cfg) = db::get_settings(state) {
-        dock::apply_config_to_docked_window(window, state, &cfg);
-    }
-}
-
+/// 隐藏应用句柄对应的主窗口，记录托盘可见性，无返回值。
 fn hide_main_window(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -384,12 +319,11 @@ fn hide_main_window(app: &tauri::AppHandle) {
 
     let _ = window.hide();
     if let Some(state) = app.try_state::<AppState>() {
-        if let Ok(pos) = window.outer_position() {
-            let _ = db::save_window_state(&state, pos.x as f64, pos.y as f64, false);
-        }
+        let _ = db::save_visibility(&state, false);
     }
 }
 
+/// 显示并激活应用句柄对应的主窗口，记录可见性，无返回值。
 fn show_main_window(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -402,9 +336,7 @@ fn show_main_window(app: &tauri::AppHandle) {
     let _ = window.set_focus();
 
     if let Some(state) = app.try_state::<AppState>() {
-        if let Ok(pos) = window.outer_position() {
-            let _ = db::save_window_state(&state, pos.x as f64, pos.y as f64, true);
-        }
+        let _ = db::save_visibility(&state, true);
     }
 }
 
@@ -434,15 +366,16 @@ fn export_to_path(state: tauri::State<AppState>, path: String) -> Result<(), Str
     backup::export_to_path(&state, &path)
 }
 
+/// 把路径指定的备份导入应用数据库，返回最新快照或错误。
 #[tauri::command]
 fn import_from_path(
-    app: tauri::AppHandle,
     state: tauri::State<AppState>,
     path: String,
 ) -> Result<backup::ImportSnapshot, String> {
-    backup::import_from_path(&app, &state, &path)
+    backup::import_from_path(&state, &path)
 }
 
+/// 初始化数据库、窗口手势与托盘并启动桌面应用，无参数和返回值。
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -454,24 +387,11 @@ pub fn run() {
             let db_path = data_dir.join("stickpad.db");
             let app_state = AppState::new(db_path).map_err(|e| e.to_string())?;
 
-            if let Some(window) = app.get_webview_window("main") {
-                apply_window_size(&window, &app_state);
-
-                if let Ok((x, y, visible, edge_str, _, _)) = db::get_window_state(&app_state) {
-                    let edge = dock::SnapEdge::from_db(&edge_str);
-                    if edge == dock::SnapEdge::None {
-                        let _ = window.set_position(PhysicalPosition::new(x as i32, y as i32));
-                    } else {
-                        let _ = dock::restore_on_startup(&window, &app_state);
-                    }
-                    if visible {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
-                }
-            }
-
             app.manage(app_state);
+            let window = app.get_webview_window("main").ok_or("找不到主窗口")?;
+            dock::restore_on_startup(&window, &app.state::<AppState>())?;
+            #[cfg(windows)]
+            window_gesture::install(&window)?;
 
             let show_item = MenuItem::with_id(app, "show", "显示 / 隐藏", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
@@ -514,23 +434,6 @@ pub fn run() {
             }
 
             match event {
-                WindowEvent::Moved(position) => {
-                    if let Some(state) = window.app_handle().try_state::<AppState>() {
-                        let visible = window.is_visible().unwrap_or(false);
-                        let Ok((_, _, _, edge_str, _, _)) = db::get_window_state(&state) else {
-                            return;
-                        };
-                        if dock::SnapEdge::from_db(&edge_str) == dock::SnapEdge::None {
-                            let _ = db::save_window_state(
-                                &state,
-                                position.x as f64,
-                                position.y as f64,
-                                visible,
-                            );
-                        }
-                        schedule_dock_snap_check(window.app_handle());
-                    }
-                }
                 WindowEvent::Focused(focused) => {
                     handle_window_focus(window.app_handle(), *focused);
                 }
@@ -560,7 +463,6 @@ pub fn run() {
             reset_settings,
             hide_to_tray,
             get_dock_state,
-            finish_window_drag,
             expand_dock,
             set_ime_composing,
             export_to_path,
