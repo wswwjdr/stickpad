@@ -1,31 +1,32 @@
-pub const DEFAULT_WINDOW_WIDTH: f64 = 360.0;
-pub const DEFAULT_WINDOW_HEIGHT: f64 = 480.0;
-pub const DEFAULT_WINDOW_OPACITY: f64 = 0.92;
-pub const DEFAULT_DOCK_OPACITY: f64 = 0.55;
+use std::path::PathBuf;
 
-pub const MIN_WINDOW_WIDTH: f64 = 280.0;
-pub const MAX_WINDOW_WIDTH: f64 = 600.0;
-pub const MIN_WINDOW_HEIGHT: f64 = 360.0;
-pub const MAX_WINDOW_HEIGHT: f64 = 800.0;
+pub const DEFAULT_WINDOW_WIDTH: f64 = 384.0;
+pub const DEFAULT_WINDOW_HEIGHT: f64 = 540.0;
+pub const DEFAULT_WINDOW_OPACITY: f64 = 0.95;
+pub const DEFAULT_DOCK_OPACITY: f64 = 0.72;
+
+pub const MIN_WINDOW_WIDTH: f64 = 300.0;
+pub const MAX_WINDOW_WIDTH: f64 = 640.0;
+pub const MIN_WINDOW_HEIGHT: f64 = 380.0;
+pub const MAX_WINDOW_HEIGHT: f64 = 860.0;
 pub const MIN_WINDOW_OPACITY: f64 = 0.0;
 pub const MAX_WINDOW_OPACITY: f64 = 1.0;
 
-use std::path::PathBuf;
-
-#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
+    Light,
+    Dark,
     Paper,
-    Raycast,
 }
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::Paper
+        Self::Light
     }
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AppConfig {
     pub window_width: f64,
     pub window_height: f64,

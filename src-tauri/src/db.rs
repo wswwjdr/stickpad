@@ -34,7 +34,7 @@ impl AppState {
                 sort_order INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS window_state (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
+                id INTEGER PRIMARY KEY,
                 x REAL NOT NULL DEFAULT 100,
                 y REAL NOT NULL DEFAULT 100,
                 visible INTEGER NOT NULL DEFAULT 0,
@@ -45,42 +45,23 @@ impl AppState {
             INSERT OR IGNORE INTO window_state (id, x, y, visible, snap_edge, dock_anchor, dock_expanded)
                 VALUES (1, 100, 100, 0, 'none', 100, 0);
             CREATE TABLE IF NOT EXISTS settings (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                window_width REAL NOT NULL DEFAULT 360,
-                window_height REAL NOT NULL DEFAULT 480,
-                window_opacity REAL NOT NULL DEFAULT 0.92,
-                dock_opacity REAL NOT NULL DEFAULT 0.55,
-                theme TEXT NOT NULL DEFAULT 'paper'
+                id INTEGER PRIMARY KEY,
+                window_width REAL NOT NULL DEFAULT 384,
+                window_height REAL NOT NULL DEFAULT 540,
+                window_opacity REAL NOT NULL DEFAULT 0.95,
+                dock_opacity REAL NOT NULL DEFAULT 0.72,
+                theme TEXT NOT NULL DEFAULT 'light'
             );
             INSERT OR IGNORE INTO settings (id, window_width, window_height, window_opacity, dock_opacity, theme)
-                VALUES (1, 360, 480, 0.92, 0.55, 'paper');
+                VALUES (1, 384, 540, 0.95, 0.72, 'light');
             ",
         )?;
-        remove_legacy_max_items_column(&conn)?;
         Ok(Self {
             db: Mutex::new(conn),
             move_generation: Mutex::new(0),
             ime_composing: Mutex::new(false),
         })
     }
-}
-
-/// 删除旧版本 settings 表遗留的条目上限列。
-///
-/// 仅在检测到旧字段时执行迁移，确保已有数据库与新建数据库都能正常启动。
-fn remove_legacy_max_items_column(conn: &Connection) -> rusqlite::Result<()> {
-    let mut statement = conn.prepare("PRAGMA table_info(settings)")?;
-    let has_max_items = statement
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?
-        .iter()
-        .any(|name| name == "max_items");
-
-    if has_max_items {
-        conn.execute_batch("ALTER TABLE settings DROP COLUMN max_items;")?;
-    }
-
-    Ok(())
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -153,8 +134,9 @@ fn get_note_by_id(conn: &Connection, id: i64) -> rusqlite::Result<Note> {
 
 fn theme_from_db(value: String) -> rusqlite::Result<crate::config::Theme> {
     match value.as_str() {
+        "light" => Ok(crate::config::Theme::Light),
+        "dark" => Ok(crate::config::Theme::Dark),
         "paper" => Ok(crate::config::Theme::Paper),
-        "raycast" => Ok(crate::config::Theme::Raycast),
         _ => Err(rusqlite::Error::InvalidColumnType(
             5,
             "theme".to_string(),
@@ -163,10 +145,11 @@ fn theme_from_db(value: String) -> rusqlite::Result<crate::config::Theme> {
     }
 }
 
-fn theme_as_db(theme: &crate::config::Theme) -> &'static str {
+pub fn theme_as_db(theme: &crate::config::Theme) -> &'static str {
     match theme {
+        crate::config::Theme::Light => "light",
+        crate::config::Theme::Dark => "dark",
         crate::config::Theme::Paper => "paper",
-        crate::config::Theme::Raycast => "raycast",
     }
 }
 
@@ -768,44 +751,25 @@ mod tests {
     }
 
     #[test]
-    fn app_state_removes_legacy_item_limit_column() {
-        let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("stickpad-legacy-settings-test-{id}.db"));
-        let _ = fs::remove_file(&path);
+    fn settings_default_and_three_themes_roundtrip() {
+        let (state, path) = create_state();
+        let defaults = get_settings(&state).unwrap();
+        assert_eq!(defaults.window_width, 384.0);
+        assert_eq!(defaults.window_height, 540.0);
+        assert_eq!(defaults.theme, crate::config::Theme::Light);
 
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "
-            CREATE TABLE settings (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                window_width REAL NOT NULL DEFAULT 360,
-                window_height REAL NOT NULL DEFAULT 480,
-                window_opacity REAL NOT NULL DEFAULT 0.92,
-                dock_opacity REAL NOT NULL DEFAULT 0.55,
-                max_items INTEGER NOT NULL DEFAULT 20,
-                theme TEXT NOT NULL DEFAULT 'paper'
-            );
-            INSERT INTO settings VALUES (1, 360, 480, 0.92, 0.55, 20, 'paper');
-            ",
-        )
-        .unwrap();
-        drop(conn);
+        for theme in [
+            crate::config::Theme::Dark,
+            crate::config::Theme::Paper,
+            crate::config::Theme::Light,
+        ] {
+            let mut next = defaults.clone();
+            next.theme = theme.clone();
+            save_settings(&state, &next).unwrap();
+            assert_eq!(get_settings(&state).unwrap().theme, theme);
+        }
 
-        let state = AppState::new(path.clone()).unwrap();
-        let config = get_settings(&state).unwrap();
-        assert_eq!(config.window_width, 360.0);
         drop(state);
-
-        let conn = Connection::open(&path).unwrap();
-        let columns = conn
-            .prepare("PRAGMA table_info(settings)")
-            .unwrap()
-            .query_map([], |row| row.get::<_, String>(1))
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        assert!(!columns.iter().any(|name| name == "max_items"));
-        drop(conn);
         let _ = fs::remove_file(path);
     }
 

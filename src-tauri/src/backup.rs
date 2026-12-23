@@ -38,6 +38,13 @@ pub struct BackupFile {
     pub settings: AppConfig,
 }
 
+#[derive(Clone, Serialize)]
+pub struct ImportSnapshot {
+    pub notes: Vec<db::Note>,
+    pub groups: Vec<db::Group>,
+    pub settings: AppConfig,
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -312,10 +319,7 @@ fn merge_notes_and_replace_settings(
                 cfg.window_height,
                 cfg.window_opacity,
                 cfg.dock_opacity,
-                match &cfg.theme {
-                    config::Theme::Paper => "paper",
-                    config::Theme::Raycast => "raycast",
-                },
+                db::theme_as_db(&cfg.theme),
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -333,15 +337,25 @@ pub fn apply_backup(state: &AppState, backup: BackupFile) -> Result<AppConfig, S
     Ok(cfg)
 }
 
-/// 导入备份并同步主窗口吸附尺寸/透明度。
-pub fn import_backup(app: &AppHandle, state: &AppState, backup: BackupFile) -> Result<(), String> {
+/// 导入备份、同步主窗口尺寸，并返回最新完整快照供前端直接同步状态。
+pub fn import_backup(
+    app: &AppHandle,
+    state: &AppState,
+    backup: BackupFile,
+) -> Result<ImportSnapshot, String> {
     let cfg = apply_backup(state, backup)?;
 
     if let Some(window) = app.get_webview_window("main") {
         crate::dock::apply_config_to_docked_window(&window, state, &cfg);
     }
 
-    Ok(())
+    let notes = db::list_notes(state).map_err(|e| e.to_string())?;
+    let groups = db::list_groups(state).map_err(|e| e.to_string())?;
+    Ok(ImportSnapshot {
+        notes,
+        groups,
+        settings: cfg,
+    })
 }
 
 /// 导出当前数据到指定路径。
@@ -350,8 +364,12 @@ pub fn export_to_path(state: &AppState, path: &str) -> Result<(), String> {
     write_backup_file(Path::new(path), &backup)
 }
 
-/// 从指定路径读取备份并导入。
-pub fn import_from_path(app: &AppHandle, state: &AppState, path: &str) -> Result<(), String> {
+/// 从指定路径读取备份并导入，返回导入后的全量快照。
+pub fn import_from_path(
+    app: &AppHandle,
+    state: &AppState,
+    path: &str,
+) -> Result<ImportSnapshot, String> {
     let backup = read_backup_file(Path::new(path))?;
     import_backup(app, state, backup)
 }
@@ -391,7 +409,7 @@ mod tests {
                 window_height: 500.0,
                 window_opacity: 0.8,
                 dock_opacity: 0.6,
-                theme: config::Theme::Raycast,
+                theme: config::Theme::Dark,
             },
         )
         .unwrap();
@@ -432,7 +450,7 @@ mod tests {
 
         let settings = db::get_settings(&state).unwrap();
         assert_eq!(settings.window_width, 400.0);
-        assert!(matches!(settings.theme, config::Theme::Raycast));
+        assert!(matches!(settings.theme, config::Theme::Dark));
 
         let window_state = db::get_window_state(&state).unwrap();
         assert_eq!(window_state.0, 100.0);

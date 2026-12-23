@@ -14,8 +14,8 @@
       {
         "label": "main",
         "title": "StickPad",
-        "width": 360,
-        "height": 480,
+        "width": 384,
+        "height": 540,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,

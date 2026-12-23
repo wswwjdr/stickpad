@@ -1,51 +1,102 @@
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { AlertCircle } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { hideToTray } from "./api/window";
-import { DockIcon } from "./components/DockIcon";
-import { GroupTabs } from "./components/GroupTabs";
-import { InputBar } from "./components/InputBar";
-import { NoteList } from "./components/NoteList";
-import { SettingsPage } from "./components/SettingsPage";
+import { GroupBar } from "./components/groups/GroupBar";
+import { DockHandle } from "./components/layout/DockHandle";
+import { PanelHeader } from "./components/layout/PanelHeader";
+import { BatchActionBar } from "./components/notes/BatchActionBar";
+import { NoteComposer } from "./components/notes/NoteComposer";
+import { NoteList } from "./components/notes/NoteList";
+import { SettingsView } from "./components/settings/SettingsView";
 import { useAppConfig } from "./hooks/useAppConfig";
 import { useDock } from "./hooks/useDock";
 import { useGroups } from "./hooks/useGroups";
 import { useNotes } from "./hooks/useNotes";
-import type { GroupFilter } from "./types";
-import { buildPanelStyle } from "./utils/panelStyle";
+import type { GroupFilter, ImportSnapshot, Theme } from "./types";
 
-type View = "notes" | "settings";
+type AppView = "notes" | "settings";
 
+/**
+ * StickPad 根容器：协调浮动态 / 贴边胶囊态 / 临时展开态、三套主题与主列表/设置页切换。
+ *
+ * @returns 应用根组件
+ */
 export default function App() {
-  const [view, setView] = useState<View>("notes");
-  const [hintOpen, setHintOpen] = useState(false);
+  const [view, setView] = useState<AppView>("notes");
   const [previewOpacity, setPreviewOpacity] = useState<number | null>(null);
   const [previewDockOpacity, setPreviewDockOpacity] = useState<number | null>(null);
   const [activeFilter, setActiveFilter] = useState<GroupFilter>("all");
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const [batchSaving, setBatchSaving] = useState(false);
-  const { config, save, reset, reload } = useAppConfig();
-  const { notes, loading, error, create, update, setGroup, remove, moveUp, moveDown, moveTo, refresh } =
-    useNotes();
+
+  const { config, save: saveConfig, reset: resetConfig, replaceConfig } = useAppConfig();
+  const {
+    notes,
+    loading,
+    error: noteError,
+    create: createNote,
+    update: updateNote,
+    setGroup: batchSetGroup,
+    remove: removeNote,
+    moveUp,
+    moveDown,
+    moveTo,
+    clearGroupFromNotes,
+    replaceAll: replaceAllNotes,
+  } = useNotes();
   const {
     groups,
     error: groupError,
-    refresh: refreshGroups,
     create: createGroup,
     rename: renameGroup,
     remove: removeGroup,
+    replaceAll: replaceAllGroups,
   } = useGroups();
   const { dockState, startDrag, expandDock, collapseDock, cancelCollapse } = useDock();
 
-  /**
-   * 将窗口隐藏至系统托盘。
-   */
-  const minimizeWindow = () => {
-    void hideToTray();
-  };
+  useEffect(() => {
+    document.documentElement.dataset.theme = config.theme;
+  }, [config.theme]);
+
+  useEffect(() => {
+    if (activeFilter === "all" || activeFilter === "ungrouped") {
+      return;
+    }
+    if (!groups.some((group) => group.id === activeFilter)) {
+      setActiveFilter("all");
+      setBatchMode(false);
+      setSelectedIds(new Set());
+    }
+  }, [groups, activeFilter]);
+
+  const filteredNotes = useMemo(() => {
+    if (activeFilter === "all") {
+      return notes;
+    }
+    if (activeFilter === "ungrouped") {
+      return notes.filter((item) => item.group_id === null);
+    }
+    return notes.filter((item) => item.group_id === activeFilter);
+  }, [notes, activeFilter]);
+
+  const groupFilterParam =
+    activeFilter === "all"
+      ? null
+      : activeFilter === "ungrouped"
+        ? "ungrouped"
+        : activeFilter;
+
+  const isDocked = dockState.mode === "docked";
+  const isDockExpanded = dockState.mode === "expanded";
+  const displayOpacity = isDocked
+    ? (previewDockOpacity ?? config.dock_opacity)
+    : (previewOpacity ?? config.window_opacity);
+  const panelError = noteError ?? groupError;
 
   /**
-   * 退出批量模式并丢弃当前筛选范围内的选择。
+   * 退出批量整理模式并清空勾选集合。
    */
   const exitBatchMode = () => {
     setBatchMode(false);
@@ -53,11 +104,24 @@ export default function App() {
   };
 
   /**
-   * 切换当前筛选范围内单条便贴的选中状态。
+   * 切换批量整理模式。
+   */
+  const toggleBatchMode = () => {
+    if (batchMode) {
+      exitBatchMode();
+    } else {
+      setBatchMode(true);
+    }
+  };
+
+  /**
+   * 勾选或取消勾选单条便贴。
+   *
+   * @param id 便贴 ID
    */
   const toggleSelected = (id: number) => {
-    setSelectedIds((previous) => {
-      const next = new Set(previous);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
       if (next.has(id)) {
         next.delete(id);
       } else {
@@ -68,19 +132,21 @@ export default function App() {
   };
 
   /**
-   * 选择或取消选择当前 Tab 中全部可见便贴。
+   * 全选或取消全选当前分组可见便贴。
    */
   const toggleSelectAll = () => {
-    setSelectedIds((previous) => {
-      if (filteredNotes.length > 0 && filteredNotes.every((note) => previous.has(note.id))) {
+    setSelectedIds((prev) => {
+      if (filteredNotes.length > 0 && filteredNotes.every((item) => prev.has(item.id))) {
         return new Set();
       }
-      return new Set(filteredNotes.map((note) => note.id));
+      return new Set(filteredNotes.map((item) => item.id));
     });
   };
 
   /**
-   * 将当前选择原子地设置到目标分组；`null` 表示未分组。
+   * 将当前勾选的便贴原子批量移至指定分组或未分组。
+   *
+   * @param groupId 目标分组 ID；null 为未分组
    */
   const applyBatchGroup = async (groupId: number | null) => {
     if (selectedIds.size === 0 || batchSaving) {
@@ -88,318 +154,213 @@ export default function App() {
     }
     setBatchSaving(true);
     try {
-      await setGroup([...selectedIds], groupId);
+      await batchSetGroup([...selectedIds], groupId);
       exitBatchMode();
     } finally {
       setBatchSaving(false);
     }
   };
 
+  /**
+   * 切换分组 Tab 时重置批量勾选范围，确保批量操作严格作用于当前可见列表。
+   *
+   * @param nextFilter 目标分组过滤态
+   */
+  const handleSelectFilter = (nextFilter: GroupFilter) => {
+    setActiveFilter(nextFilter);
+    setSelectedIds(new Set());
+  };
+
+  /**
+   * 立即切换并持久化所选外观主题。
+   *
+   * @param nextTheme 目标主题
+   */
+  const handleSelectTheme = async (nextTheme: Theme) => {
+    if (nextTheme === config.theme) {
+      return;
+    }
+    await saveConfig({ ...config, theme: nextTheme });
+  };
+
+  /**
+   * 打开设置页并重置未保存的透明度预览值。
+   */
   const openSettings = () => {
     setPreviewOpacity(null);
     setPreviewDockOpacity(null);
+    exitBatchMode();
     setView("settings");
   };
 
+  /**
+   * 关闭设置页并恢复正式持久化透明度。
+   */
   const closeSettings = () => {
     setPreviewOpacity(null);
     setPreviewDockOpacity(null);
     setView("notes");
   };
 
-  const isSettings = view === "settings";
-  const isDocked = dockState.mode === "docked";
-  const isDockExpanded = dockState.mode === "expanded";
-  const displayOpacity = isDocked
-    ? (previewDockOpacity ?? config.dock_opacity)
-    : (previewOpacity ?? config.window_opacity);
-  const panelStyle = buildPanelStyle(displayOpacity);
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = config.theme;
-  }, [config.theme]);
-
-  // 当前选中分组被删除后，回退到「全部」
-  useEffect(() => {
-    if (activeFilter === "all" || activeFilter === "ungrouped") {
-      return;
-    }
-    if (!groups.some((g) => g.id === activeFilter)) {
-      setActiveFilter("all");
-      exitBatchMode();
-    }
-  }, [groups, activeFilter]);
-
-  const filteredNotes = useMemo(() => {
-    if (activeFilter === "all") {
-      return notes;
-    }
-    if (activeFilter === "ungrouped") {
-      return notes.filter((n) => n.group_id === null);
-    }
-    return notes.filter((n) => n.group_id === activeFilter);
-  }, [notes, activeFilter]);
-
-  const groupFilterParam =
-    activeFilter === "all"
-      ? null
-      : activeFilter === "ungrouped"
-        ? "ungrouped"
-        : activeFilter;
-  const panelError = error ?? groupError;
-
   /**
-   * 导入会刷新全部数据，因此同时退出批量模式以避免保留失效 ID。
+   * 在当前分组下新建一条便贴（「全部」与「未分组」下归为未分组）。
+   *
+   * @param content 正文内容
+   * @param remark 可选备注
    */
-  const handleImported = async () => {
-    await refresh();
-    await refreshGroups();
-    await reload();
-    exitBatchMode();
-  };
-
-  /**
-   * 切换分组 Tab 时清空选择，确保批量操作严格限于当前可见范围。
-   */
-  const handleSelectFilter = (filter: GroupFilter) => {
-    setActiveFilter(filter);
-    setSelectedIds(new Set());
-  };
-
-  const handleSaveSettings = async (input: Parameters<typeof save>[0]) => {
-    const updated = await save(input);
-    await refresh();
-    return updated;
-  };
-
-  const handleResetSettings = async () => {
-    const updated = await reset();
-    await refresh();
-    return updated;
-  };
-
-  const toggleTheme = async () => {
-    await save({
-      ...config,
-      theme: config.theme === "paper" ? "raycast" : "paper",
-    });
-  };
-
   const handleCreateNote = async (content: string, remark: string) => {
     const groupId =
       activeFilter === "all" || activeFilter === "ungrouped" ? null : activeFilter;
-    await create(content, remark, groupId);
+    await createNote(content, remark, groupId);
   };
 
-  const handleRenameGroup = async (id: number, name: string) => {
-    await renameGroup(id, name);
-  };
-
+  /**
+   * 删除分组并原地把原属该组的便贴移至未分组，避免额外刷新查询。
+   *
+   * @param id 分组 ID
+   */
   const handleDeleteGroup = async (id: number) => {
     await removeGroup(id);
-    await refresh();
+    clearGroupFromNotes(id);
+  };
+
+  /**
+   * 使用备份导入命令直接返回的全量快照同步本地全部状态。
+   *
+   * @param snapshot 导入后的便贴、分组与配置快照
+   */
+  const handleImported = (snapshot: ImportSnapshot) => {
+    replaceAllNotes(snapshot.notes);
+    replaceAllGroups(snapshot.groups);
+    replaceConfig(snapshot.settings);
+    exitBatchMode();
   };
 
   if (isDocked) {
     return (
       <motion.div
         className="dock-shell"
-        initial={{ opacity: 0, scale: 0.9 }}
+        initial={{ opacity: 0, scale: 0.92 }}
         animate={{ opacity: displayOpacity, scale: 1 }}
-        transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
       >
-        <DockIcon
-          edge={dockState.edge}
-          onMouseEnter={expandDock}
-          onMouseDown={startDrag}
-        />
+        <DockHandle edge={dockState.edge} onMouseEnter={expandDock} onMouseDown={startDrag} />
       </motion.div>
     );
   }
 
+  const stageEdgeClass =
+    isDockExpanded && dockState.edge ? ` window-stage--dock-${dockState.edge}` : "";
   const panelEdgeClass = isDockExpanded && dockState.edge ? ` panel--dock-${dockState.edge}` : "";
 
   return (
-    <motion.div
-      className={`panel${panelEdgeClass}`}
-      style={panelStyle}
-      initial={{ opacity: 0, scale: 0.98 }}
-      animate={{ opacity: displayOpacity, scale: 1 }}
-      transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+    <div
+      className={`window-stage${stageEdgeClass}`}
       onMouseEnter={isDockExpanded ? cancelCollapse : undefined}
       onMouseLeave={isDockExpanded ? collapseDock : undefined}
     >
-      <div className="panel__header">
-        <div
-          className="panel__drag"
-          data-tauri-drag-region
-          onMouseDown={startDrag}
-        >
-          <span className="panel__title">{isSettings ? "设置" : "StickPad"}</span>
-        </div>
-        <div className="panel__actions">
-          <button
-            type="button"
-            className="panel__window-btn"
-            aria-label="最小化"
-            onClick={minimizeWindow}
-          >
-            <svg className="panel__icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M3.5 8h9" />
-            </svg>
-          </button>
-          {isSettings ? (
-            <button type="button" className="panel__back" onClick={closeSettings}>
-              <svg className="panel__icon" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="m9 3-5 5 5 5M4.5 8H13" />
-              </svg>
-              返回
-            </button>
-          ) : batchMode ? (
-            <>
-              <button
-                type="button"
-                className="panel__batch-action"
-                onClick={toggleSelectAll}
-                disabled={loading || filteredNotes.length === 0}
-              >
-                {selectedIds.size === filteredNotes.length && filteredNotes.length > 0
-                  ? "取消全选"
-                  : "全选"}
-              </button>
-              <select
-                className="panel__batch-select"
-                value=""
-                disabled={selectedIds.size === 0 || batchSaving}
-                aria-label="设置所选便贴的分组"
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (!value) {
-                    return;
-                  }
-                  void applyBatchGroup(value === "ungrouped" ? null : Number(value));
-                  event.currentTarget.value = "";
-                }}
-              >
-                <option value="">{batchSaving ? "设置中…" : `设置分组（${selectedIds.size}）`}</option>
-                <option value="ungrouped">未分组</option>
-                {groups.map((group) => (
-                  <option key={group.id} value={group.id}>
-                    {group.name}
-                  </option>
-                ))}
-              </select>
-              <button type="button" className="panel__batch-action" onClick={exitBatchMode} disabled={batchSaving}>
-                取消
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="panel__batch"
-                aria-label="批量设置分组"
-                title="批量设置分组"
-                onClick={() => setBatchMode(true)}
-              >
-                <svg className="panel__icon" viewBox="0 0 16 16" aria-hidden="true">
-                  <rect x="2.5" y="3" width="4" height="4" rx="0.8" />
-                  <rect x="9.5" y="3" width="4" height="4" rx="0.8" />
-                  <path d="M4.5 11h7M8 8.5v5" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                className="panel__theme"
-                aria-label={config.theme === "paper" ? "切换至 Raycast 深色主题" : "切换至暖色纸张主题"}
-                title={config.theme === "paper" ? "切换至 Raycast 深色主题" : "切换至暖色纸张主题"}
-                onClick={() => void toggleTheme()}
-              >
-                <svg className="panel__icon" viewBox="0 0 16 16" aria-hidden="true">
-                  {config.theme === "paper" ? (
-                    <path d="M12.8 10.1A5.2 5.2 0 0 1 5.9 3.2 5.2 5.2 0 1 0 12.8 10.1Z" />
-                  ) : (
-                    <>
-                      <circle cx="8" cy="8" r="2.6" />
-                      <path d="M8 1.5v1.3M8 13.2v1.3M1.5 8h1.3M13.2 8h1.3M3.4 3.4l.9.9M11.7 11.7l.9.9M12.6 3.4l-.9.9M4.3 11.7l-.9.9" />
-                    </>
-                  )}
-                </svg>
-              </button>
-              <button
-                type="button"
-                className="panel__settings"
-                aria-label="设置"
-                onClick={openSettings}
-              >
-                <svg className="panel__icon" viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8Z" />
-                  <path d="M13 9.1v-2.2l-1.3-.3a4 4 0 0 0-.5-1.1l.7-1.1-1.6-1.6-1.1.7a4 4 0 0 0-1.1-.5L7.9 1.7H5.7l-.3 1.3a4 4 0 0 0-1.1.5l-1.1-.7-1.6 1.6.7 1.1a4 4 0 0 0-.5 1.1l-1.3.3v2.2l1.3.3a4 4 0 0 0 .5 1.1l-.7 1.1 1.6 1.6 1.1-.7a4 4 0 0 0 1.1.5l.3 1.3h2.2l.3-1.3a4 4 0 0 0 1.1-.5l1.1.7 1.6-1.6-.7-1.1a4 4 0 0 0 .5-1.1l1.3-.3Z" />
-                </svg>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {isSettings ? (
-        <SettingsPage
-          config={config}
-          onSave={handleSaveSettings}
-          onReset={handleResetSettings}
-          onBack={closeSettings}
-          onImported={handleImported}
-          onOpacityPreview={setPreviewOpacity}
-          onDockOpacityPreview={setPreviewDockOpacity}
-          dockPreviewActive={isDocked}
+      <motion.div
+        className={`panel${panelEdgeClass}${displayOpacity <= 0 ? " panel--transparent" : ""}`}
+        initial={{ opacity: 0, scale: 0.98 }}
+        animate={{ opacity: displayOpacity, scale: 1 }}
+        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+      >
+        <PanelHeader
+          view={view}
+          theme={config.theme}
+          batchMode={batchMode}
+          selectedCount={selectedIds.size}
+          onStartDrag={startDrag}
+          onSelectTheme={(nextTheme) => void handleSelectTheme(nextTheme)}
+          onToggleBatchMode={toggleBatchMode}
+          onOpenSettings={openSettings}
+          onCloseSettings={closeSettings}
+          onMinimize={() => void hideToTray()}
         />
-      ) : (
-        <>
-          <GroupTabs
-            groups={groups}
-            active={activeFilter}
-            onSelect={handleSelectFilter}
-            onCreate={createGroup}
-            onRename={handleRenameGroup}
-            onDelete={handleDeleteGroup}
-          />
 
-          {!batchMode && <InputBar onSubmit={handleCreateNote} />}
+        <div className="panel__body">
+          <AnimatePresence mode="wait" initial={false}>
+            {view === "settings" ? (
+              <motion.div
+                key="settings"
+                className="panel__body"
+                initial={{ opacity: 0, x: 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 14 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <SettingsView
+                  config={config}
+                  onSave={saveConfig}
+                  onReset={resetConfig}
+                  onSelectTheme={handleSelectTheme}
+                  onBack={closeSettings}
+                  onImported={handleImported}
+                  onOpacityPreview={setPreviewOpacity}
+                  onDockOpacityPreview={setPreviewDockOpacity}
+                  dockPreviewActive={isDocked}
+                />
+              </motion.div>
+            ) : (
+              <motion.div
+                key="notes"
+                className="panel__body"
+                initial={{ opacity: 0, x: -12 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -12 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <GroupBar
+                  groups={groups}
+                  notes={notes}
+                  active={activeFilter}
+                  onSelect={handleSelectFilter}
+                  onCreate={createGroup}
+                  onRename={renameGroup}
+                  onDelete={handleDeleteGroup}
+                />
 
-          {panelError && <div className="panel__error">{panelError}</div>}
+                {!batchMode && <NoteComposer onSubmit={handleCreateNote} />}
 
-          <NoteList
-            notes={filteredNotes}
-            groups={groups}
-            loading={loading}
-            batchMode={batchMode}
-            selectedIds={selectedIds}
-            onToggleSelected={toggleSelected}
-            onUpdate={update}
-            onDelete={remove}
-            onMoveUp={(id) => void moveUp(id, groupFilterParam)}
-            onMoveDown={(id) => void moveDown(id, groupFilterParam)}
-            onMoveTo={(id, position) => void moveTo(id, position, groupFilterParam)}
-          />
+                {panelError && (
+                  <div className="panel__error" role="alert">
+                    <AlertCircle size={14} strokeWidth={2} style={{ flexShrink: 0 }} />
+                    <span>{panelError}</span>
+                  </div>
+                )}
 
-          <div className="panel__footer">
-            <button
-              type="button"
-              className={`panel__hint-btn${hintOpen ? " panel__hint-btn--active" : ""}`}
-              aria-label="使用提示"
-              aria-expanded={hintOpen}
-              onClick={() => setHintOpen((open) => !open)}
-            >
-              !
-            </button>
-            {hintOpen && (
-              <p className="panel__hint-text">
-                双击复制 · 分组 Tab 过滤 · 序号跳转 · 悬停编辑 · 可选备注 · 重复添加置顶 · 条目数量无限制 · 拖至边缘吸附为小图标
-              </p>
+                <NoteList
+                  notes={filteredNotes}
+                  groups={groups}
+                  showGroupBadge={activeFilter === "all"}
+                  loading={loading}
+                  batchMode={batchMode}
+                  selectedIds={selectedIds}
+                  onToggleSelected={toggleSelected}
+                  onUpdate={async (id, content, remark, isSensitive, groupId) => {
+                    await updateNote(id, content, remark, isSensitive, groupId);
+                  }}
+                  onDelete={(id) => void removeNote(id)}
+                  onMoveUp={(id) => void moveUp(id, groupFilterParam)}
+                  onMoveDown={(id) => void moveDown(id, groupFilterParam)}
+                  onMoveTo={(id, position) => void moveTo(id, position, groupFilterParam)}
+                />
+
+                <BatchActionBar
+                  visible={batchMode}
+                  totalCount={filteredNotes.length}
+                  selectedCount={selectedIds.size}
+                  groups={groups}
+                  busy={batchSaving}
+                  onToggleSelectAll={toggleSelectAll}
+                  onApplyGroup={(groupId) => void applyBatchGroup(groupId)}
+                  onExit={exitBatchMode}
+                />
+              </motion.div>
             )}
-          </div>
-        </>
-      )}
-    </motion.div>
+          </AnimatePresence>
+        </div>
+      </motion.div>
+    </div>
   );
 }

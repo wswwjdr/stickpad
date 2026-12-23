@@ -6,9 +6,9 @@ use serde::Serialize;
 
 use tauri::{PhysicalPosition, WebviewWindow};
 
-pub const DOCK_ICON_ALONG: f64 = 56.0;
+pub const DOCK_ICON_ALONG: f64 = 72.0;
 
-pub const DOCK_ICON_CROSS: f64 = 14.0;
+pub const DOCK_ICON_CROSS: f64 = 18.0;
 
 pub const SNAP_THRESHOLD: f64 = 56.0;
 

@@ -1,0 +1,237 @@
+/* StickPad Design Tokens — 三套语义化主题（陶瓷白 / 曜石黑 / 质感暖纸）
+ * 1. 组件只消费语义变量，彻底杜绝跨主题色值泄漏。
+ * 2. 使用 [data-theme="..."] 局部作用域，支持预览卡片与色点直接复用真实主题令牌，无需硬编码第二套色值。
+ */
+
+:root {
+  /* 布局与排版常量 */
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  --radius-panel: 18px;
+  --radius-card: 12px;
+  --radius-control: 9px;
+  --radius-pill: 999px;
+  --gutter-window: 10px;
+}
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* 表面层次：画布与卡片分离，营造呼吸感 */
+  --surface-canvas: #f3f5f8;
+  --surface-card: #ffffff;
+  --surface-card-hover: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-subtle: #e9edf3;
+  --surface-hover: rgba(15, 23, 42, 0.055);
+  --surface-active: rgba(15, 23, 42, 0.09);
+
+  /* 边框与顶边高光 */
+  --border-panel: rgba(15, 23, 42, 0.11);
+  --border-specular: rgba(255, 255, 255, 0.92);
+  --border-card: rgba(15, 23, 42, 0.075);
+  --border-card-hover: rgba(15, 23, 42, 0.16);
+  --border-subtle: rgba(15, 23, 42, 0.065);
+  --border-strong: rgba(15, 23, 42, 0.18);
+
+  /* 文本层级 */
+  --text-primary: #111827;
+  --text-secondary: #525c6e;
+  --text-tertiary: #8d96a8;
+
+  /* 品牌强调色（克制钴蓝靛） */
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-text: #4f46e5;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(79, 70, 229, 0.09);
+  --accent-soft-strong: rgba(79, 70, 229, 0.15);
+  --accent-ring: rgba(79, 70, 229, 0.22);
+
+  /* 语义状态色 */
+  --success: #059669;
+  --success-bright: #10b981;
+  --success-bg: rgba(16, 185, 129, 0.1);
+  --success-border: rgba(16, 185, 129, 0.36);
+  --success-shimmer: rgba(16, 185, 129, 0.2);
+  --success-pill-bg: #065f46;
+  --success-pill-fg: #ecfdf5;
+
+  --danger: #e11d48;
+  --danger-hover: #be123c;
+  --danger-soft: rgba(225, 29, 72, 0.09);
+  --danger-border: rgba(225, 29, 72, 0.25);
+  --danger-fg: #ffffff;
+
+  --warning: #b45309;
+  --warning-soft: rgba(217, 119, 6, 0.11);
+  --warning-border: rgba(217, 119, 6, 0.22);
+
+  /* 遮罩、阴影与滚动条 */
+  --backdrop: rgba(15, 23, 42, 0.34);
+  --shadow-window:
+    0 8px 18px -4px rgba(15, 23, 42, 0.17),
+    0 2px 6px -1px rgba(15, 23, 42, 0.08);
+  --shadow-card:
+    0 1px 2px rgba(15, 23, 42, 0.045),
+    0 2px 6px -1px rgba(15, 23, 42, 0.025);
+  --shadow-card-hover:
+    0 5px 14px -3px rgba(15, 23, 42, 0.09),
+    0 1px 3px rgba(15, 23, 42, 0.05);
+  --shadow-card-drag:
+    0 14px 28px -6px rgba(15, 23, 42, 0.18),
+    0 4px 10px -2px rgba(15, 23, 42, 0.09);
+  --shadow-popover:
+    0 10px 26px -4px rgba(15, 23, 42, 0.15),
+    0 2px 8px -2px rgba(15, 23, 42, 0.06);
+  --scrollbar-thumb: rgba(15, 23, 42, 0.16);
+  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.28);
+
+  /* 纸张纹理开关（仅 paper 主题启用） */
+  --canvas-texture-opacity: 0;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* 曜石黑：近纯黑画布 + 极深中性黑卡片 + 细腻镜面描边 */
+  --surface-canvas: #070709;
+  --surface-card: #101013;
+  --surface-card-hover: #15151a;
+  --surface-elevated: #141418;
+  --surface-subtle: #1a1a20;
+  --surface-hover: rgba(255, 255, 255, 0.065);
+  --surface-active: rgba(255, 255, 255, 0.11);
+
+  --border-panel: rgba(255, 255, 255, 0.12);
+  --border-specular: rgba(255, 255, 255, 0.095);
+  --border-card: rgba(255, 255, 255, 0.075);
+  --border-card-hover: rgba(255, 255, 255, 0.16);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.18);
+
+  --text-primary: #f4f4f6;
+  --text-secondary: #9898a3;
+  --text-tertiary: #63636e;
+
+  /* 克制冰蓝 / 深靛：实心按钮饱满利落，文字与选中前景清冽通透 */
+  --accent: #3b76f6;
+  --accent-hover: #5087f8;
+  --accent-text: #6ba0ff;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(59, 118, 246, 0.14);
+  --accent-soft-strong: rgba(59, 118, 246, 0.24);
+  --accent-ring: rgba(80, 135, 248, 0.3);
+
+  --success: #22c58b;
+  --success-bright: #4adeaa;
+  --success-bg: rgba(34, 197, 139, 0.13);
+  --success-border: rgba(34, 197, 139, 0.36);
+  --success-shimmer: rgba(34, 197, 139, 0.2);
+  --success-pill-bg: #063b2c;
+  --success-pill-fg: #a7f3d0;
+
+  --danger: #f43f5e;
+  --danger-hover: #ff5773;
+  --danger-soft: rgba(244, 63, 94, 0.14);
+  --danger-border: rgba(244, 63, 94, 0.32);
+  --danger-fg: #ffffff;
+
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.14);
+  --warning-border: rgba(245, 158, 11, 0.28);
+
+  --backdrop: rgba(0, 0, 0, 0.72);
+  --shadow-window:
+    0 12px 26px -4px rgba(0, 0, 0, 0.78),
+    0 3px 10px -1px rgba(0, 0, 0, 0.52);
+  --shadow-card:
+    0 1px 2px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --shadow-card-hover:
+    0 8px 20px -4px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-card-drag:
+    0 16px 32px -4px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  --shadow-popover:
+    0 16px 36px -4px rgba(0, 0, 0, 0.84),
+    0 2px 10px rgba(0, 0, 0, 0.6);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.13);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.25);
+
+  --canvas-texture-opacity: 0;
+}
+
+[data-theme="paper"] {
+  color-scheme: light;
+
+  /* 质感暖纸：温润亚麻画布 + 象牙棉纸卡片 */
+  --surface-canvas: #efe7d8;
+  --surface-card: #fcf8f0;
+  --surface-card-hover: #fffdf8;
+  --surface-elevated: #fffdf8;
+  --surface-subtle: #e5dac6;
+  --surface-hover: rgba(98, 68, 39, 0.08);
+  --surface-active: rgba(98, 68, 39, 0.13);
+
+  --border-panel: rgba(98, 68, 39, 0.2);
+  --border-specular: rgba(255, 252, 245, 0.86);
+  --border-card: rgba(98, 68, 39, 0.12);
+  --border-card-hover: rgba(98, 68, 39, 0.24);
+  --border-subtle: rgba(98, 68, 39, 0.1);
+  --border-strong: rgba(98, 68, 39, 0.26);
+
+  --text-primary: #2d231b;
+  --text-secondary: #685544;
+  --text-tertiary: #9a8571;
+
+  /* 陶土赤褐强调色 */
+  --accent: #bd5638;
+  --accent-hover: #9f442a;
+  --accent-text: #bd5638;
+  --accent-fg: #fffaf3;
+  --accent-soft: rgba(189, 86, 56, 0.11);
+  --accent-soft-strong: rgba(189, 86, 56, 0.18);
+  --accent-ring: rgba(189, 86, 56, 0.24);
+
+  --success: #4a784c;
+  --success-bright: #679b69;
+  --success-bg: rgba(74, 120, 76, 0.12);
+  --success-border: rgba(74, 120, 76, 0.36);
+  --success-shimmer: rgba(103, 155, 105, 0.22);
+  --success-pill-bg: #365738;
+  --success-pill-fg: #eff8ec;
+
+  --danger: #bf433b;
+  --danger-hover: #9e322c;
+  --danger-soft: rgba(191, 67, 59, 0.1);
+  --danger-border: rgba(191, 67, 59, 0.26);
+  --danger-fg: #fffaf3;
+
+  --warning: #a85c1b;
+  --warning-soft: rgba(168, 92, 27, 0.11);
+  --warning-border: rgba(168, 92, 27, 0.24);
+
+  --backdrop: rgba(45, 35, 27, 0.34);
+  --shadow-window:
+    0 8px 18px -4px rgba(68, 46, 26, 0.22),
+    0 2px 6px -1px rgba(68, 46, 26, 0.1);
+  --shadow-card:
+    0 1px 2px rgba(82, 56, 32, 0.06),
+    0 2px 6px -1px rgba(82, 56, 32, 0.035);
+  --shadow-card-hover:
+    0 5px 14px -3px rgba(82, 56, 32, 0.11),
+    0 1px 3px rgba(82, 56, 32, 0.06);
+  --shadow-card-drag:
+    0 14px 28px -6px rgba(68, 46, 26, 0.22),
+    0 4px 10px -2px rgba(68, 46, 26, 0.1);
+  --shadow-popover:
+    0 10px 26px -4px rgba(68, 46, 26, 0.18),
+    0 2px 8px -2px rgba(68, 46, 26, 0.08);
+  --scrollbar-thumb: rgba(98, 68, 39, 0.2);
+  --scrollbar-thumb-hover: rgba(98, 68, 39, 0.34);
+
+  --canvas-texture-opacity: 1;
+}

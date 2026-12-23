@@ -402,7 +402,7 @@ fn import_from_path(
     app: tauri::AppHandle,
     state: tauri::State<AppState>,
     path: String,
-) -> Result<(), String> {
+) -> Result<backup::ImportSnapshot, String> {
     backup::import_from_path(&app, &state, &path)
 }
 
