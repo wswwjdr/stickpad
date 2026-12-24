@@ -8,7 +8,6 @@ import {
   Copy,
   Folder,
   GripVertical,
-  Lock,
   Pencil,
   Trash2,
 } from "lucide-react";
@@ -284,8 +283,7 @@ export function NoteCard({
   const canMoveUp = index > 1;
   const canMoveDown = index < total;
   const displayContent = note.is_sensitive ? maskSensitiveContent(note.content) : note.content;
-  const hasMetaRow =
-    note.is_sensitive || note.remark.length > 0 || (showGroupBadge && groupName !== null);
+  const hasMetaRow = note.remark.length > 0 || (showGroupBadge && groupName !== null);
 
   const groupPickerItems: DropdownMenuItem[] = [
     {
@@ -570,12 +568,6 @@ export function NoteCard({
             </div>
             {hasMetaRow && (
               <div className="note-card__meta">
-                {note.is_sensitive && (
-                  <span className="note-card__tag note-card__tag--sensitive">
-                    <Lock size={10} strokeWidth={2.2} />
-                    <span>脱敏</span>
-                  </span>
-                )}
                 {showGroupBadge && groupName && (
                   <span className="note-card__tag note-card__tag--group">{groupName}</span>
                 )}

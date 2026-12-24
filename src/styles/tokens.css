@@ -64,10 +64,6 @@
   --danger-border: rgba(225, 29, 72, 0.25);
   --danger-fg: #ffffff;
 
-  --warning: #b45309;
-  --warning-soft: rgba(217, 119, 6, 0.11);
-  --warning-border: rgba(217, 119, 6, 0.22);
-
   /* 遮罩、阴影与滚动条 */
   --backdrop: rgba(15, 23, 42, 0.34);
   --shadow-card:
@@ -135,10 +131,6 @@
   --danger-border: rgba(244, 63, 94, 0.32);
   --danger-fg: #ffffff;
 
-  --warning: #f59e0b;
-  --warning-soft: rgba(245, 158, 11, 0.14);
-  --warning-border: rgba(245, 158, 11, 0.28);
-
   --backdrop: rgba(0, 0, 0, 0.72);
   --shadow-card:
     0 1px 2px rgba(0, 0, 0, 0.55),
@@ -203,10 +195,6 @@
   --danger-soft: rgba(191, 67, 59, 0.1);
   --danger-border: rgba(191, 67, 59, 0.26);
   --danger-fg: #fffaf3;
-
-  --warning: #a85c1b;
-  --warning-soft: rgba(168, 92, 27, 0.11);
-  --warning-border: rgba(168, 92, 27, 0.24);
 
   --backdrop: rgba(45, 35, 27, 0.34);
   --shadow-card:

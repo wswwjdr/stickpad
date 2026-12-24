@@ -231,6 +231,19 @@ export function GroupBar({
   };
 
   /**
+   * 切换当前分组过滤；鼠标点击时主动释放焦点，避免贴边窗口重获焦点后残留焦环。
+   *
+   * @param filter 目标分组过滤值
+   * @param event 点击事件
+   */
+  const handleSelectTab = (filter: GroupFilter, event: MouseEvent<HTMLButtonElement>) => {
+    onSelect(filter);
+    if (event.detail > 0) {
+      event.currentTarget.blur();
+    }
+  };
+
+  /**
    * 响应分组标签上的更多图标点击。
    *
    * @param group 目标分组
@@ -240,6 +253,9 @@ export function GroupBar({
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
     openGroupMenu(group, { x: rect.right, y: rect.bottom + 5, align: "right" });
+    if (event.detail > 0) {
+      event.currentTarget.blur();
+    }
   };
 
   const menuItems: DropdownMenuItem[] = menuState
@@ -272,7 +288,7 @@ export function GroupBar({
             role="tab"
             aria-selected={active === "all"}
             className={`group-tab${active === "all" ? " group-tab--active" : ""}`}
-            onClick={() => onSelect("all")}
+            onClick={(event) => handleSelectTab("all", event)}
           >
             <span className="group-tab__label">全部</span>
             <span className="group-tab__count">{counts.all}</span>
@@ -302,16 +318,16 @@ export function GroupBar({
             return (
               <div
                 key={group.id}
-                className={`group-tab__wrap${isActive ? " group-tab__wrap--active" : ""}${
-                  isMenuOpen ? " group-tab__wrap--menu-open" : ""
+                className={`group-tab group-tab--custom${isActive ? " group-tab--active" : ""}${
+                  isMenuOpen ? " group-tab--menu-open" : ""
                 }`}
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  className={`group-tab${isActive ? " group-tab--active" : ""}`}
-                  onClick={() => onSelect(group.id)}
+                  className="group-tab__trigger"
+                  onClick={(event) => handleSelectTab(group.id, event)}
                   onDoubleClick={() => startRename(group)}
                   onContextMenu={(event) => {
                     event.preventDefault();
@@ -340,7 +356,7 @@ export function GroupBar({
             role="tab"
             aria-selected={active === "ungrouped"}
             className={`group-tab${active === "ungrouped" ? " group-tab--active" : ""}`}
-            onClick={() => onSelect("ungrouped")}
+            onClick={(event) => handleSelectTab("ungrouped", event)}
           >
             <span className="group-tab__label">未分组</span>
             <span className="group-tab__count">{counts.ungrouped}</span>

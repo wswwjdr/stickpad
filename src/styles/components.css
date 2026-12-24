@@ -293,7 +293,7 @@
   align-items: center;
   gap: 4px;
   overflow-x: auto;
-  padding: 2px 16px 2px 1px;
+  padding: 3px 16px 3px 3px;
   scrollbar-width: none;
 }
 
@@ -307,7 +307,7 @@
   align-items: center;
   gap: 5px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 8px 0 11px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   color: var(--text-secondary);
@@ -328,15 +328,43 @@
 }
 
 .group-tab--active {
-  border-color: var(--border-card);
-  background: var(--surface-card);
-  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-weight: 600;
-  box-shadow: var(--shadow-card);
 }
 
 .group-tab--active:hover {
-  background: var(--surface-card);
+  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* 键盘焦点作用于整颗胶囊，避免割裂自定义分组内部结构或被滚动容器裁切 */
+.group-tab:focus-visible,
+.group-tab--custom:has(.group-tab__trigger:focus-visible) {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.group-tab--custom {
+  padding: 0;
+}
+
+.group-tab__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 0 8px 0 11px;
+  border-radius: inherit;
+  color: inherit;
+  font: inherit;
+}
+
+.group-tab__trigger:focus-visible {
+  outline: none;
 }
 
 .group-tab__label {
@@ -346,90 +374,71 @@
 }
 
 .group-tab__count {
+  min-width: 18px;
+  text-align: center;
   font-size: 10.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
+  transition: opacity 0.14s ease, color 0.15s ease;
 }
 
 .group-tab--active .group-tab__count {
   color: var(--accent-text);
+  opacity: 0.8;
 }
 
-.group-tab__wrap {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill);
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
-}
-
-.group-tab__wrap:hover {
-  background: var(--surface-hover);
-}
-
-.group-tab__wrap--active {
-  border-color: var(--border-card);
-  background: var(--surface-card);
-  box-shadow: var(--shadow-card);
-}
-
-.group-tab__wrap--active:hover {
-  background: var(--surface-card);
-}
-
-.group-tab__wrap .group-tab {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.group-tab__wrap .group-tab:hover {
-  background: transparent;
-}
-
+/* 悬停或打开菜单时在计数槽位原位浮现管理按钮，零横向抖动且选中态保持干净对称 */
 .group-tab__more {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 0;
+  width: 20px;
   height: 20px;
-  margin-right: 0;
   border-radius: var(--radius-pill);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   opacity: 0;
-  overflow: hidden;
   pointer-events: none;
   transition:
-    width 0.14s ease,
-    margin-right 0.14s ease,
     opacity 0.14s ease,
     background-color 0.14s ease,
     color 0.14s ease;
 }
 
-.group-tab__wrap:hover .group-tab__more,
-.group-tab__wrap--active .group-tab__more,
-.group-tab__wrap--menu-open .group-tab__more {
-  width: 18px;
-  margin-right: 4px;
-  opacity: 1;
-  pointer-events: auto;
+.group-tab--custom:hover .group-tab__count,
+.group-tab--menu-open .group-tab__count,
+.group-tab--custom:has(.group-tab__more:focus-visible) .group-tab__count {
+  opacity: 0;
 }
 
-.group-tab__wrap:hover .group-tab,
-.group-tab__wrap--active .group-tab,
-.group-tab__wrap--menu-open .group-tab {
-  padding-right: 4px;
+.group-tab--custom:hover .group-tab__more,
+.group-tab--menu-open .group-tab__more,
+.group-tab__more:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .group-tab__more:hover {
   background: var(--surface-active);
   color: var(--text-primary);
+}
+
+.group-tab--active .group-tab__more {
+  color: var(--accent-text);
+}
+
+.group-tab--active .group-tab__more:hover {
+  background: var(--accent-soft-strong);
+  color: var(--accent-text);
+}
+
+.group-tab__more:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1.5px var(--accent);
 }
 
 .group-bar__add {
@@ -913,12 +922,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.note-card__tag--sensitive {
-  border: 1px solid var(--warning-border);
-  background: var(--warning-soft);
-  color: var(--warning);
 }
 
 /* 悬浮操作胶囊（绝对定位淡入，零文本跳动！） */
