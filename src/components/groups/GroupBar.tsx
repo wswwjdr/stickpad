@@ -1,7 +1,6 @@
 import { MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import {
   useEffect,
-  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -9,13 +8,12 @@ import {
   type MouseEvent,
   type WheelEvent,
 } from "react";
-import type { Group, GroupFilter, Note } from "../../types";
+import type { Group, GroupFilter } from "../../types";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { DropdownMenu, type DropdownAnchor, type DropdownMenuItem } from "../ui/DropdownMenu";
 
 interface GroupBarProps {
   groups: Group[];
-  notes: Note[];
   active: GroupFilter;
   onSelect: (filter: GroupFilter) => void;
   onCreate: (name: string) => Promise<Group>;
@@ -24,14 +22,13 @@ interface GroupBarProps {
 }
 
 /**
- * 顶部分组过滤导航栏：显示每个分组的便贴计数，支持滚轮横滑、内联新建/重命名及显式菜单管理。
+ * 顶部分组过滤导航栏：支持滚轮横滑、内联新建/重命名及显式菜单管理。
  *
- * @param props 分组与便贴列表、当前过滤态与 CRUD 回调
+ * @param props 分组列表、当前过滤态与 CRUD 回调
  * @returns 分组导航栏元素
  */
 export function GroupBar({
   groups,
-  notes,
   active,
   onSelect,
   onCreate,
@@ -52,19 +49,6 @@ export function GroupBar({
   const railRef = useRef<HTMLDivElement>(null);
   const createInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
-
-  const counts = useMemo(() => {
-    const byGroup = new Map<number, number>();
-    let ungrouped = 0;
-    for (const note of notes) {
-      if (note.group_id === null) {
-        ungrouped += 1;
-      } else {
-        byGroup.set(note.group_id, (byGroup.get(note.group_id) ?? 0) + 1);
-      }
-    }
-    return { all: notes.length, ungrouped, byGroup };
-  }, [notes]);
 
   useEffect(() => {
     if (creating) {
@@ -291,7 +275,6 @@ export function GroupBar({
             onClick={(event) => handleSelectTab("all", event)}
           >
             <span className="group-tab__label">全部</span>
-            <span className="group-tab__count">{counts.all}</span>
           </button>
 
           {groups.map((group) => {
@@ -335,7 +318,6 @@ export function GroupBar({
                   }}
                 >
                   <span className="group-tab__label">{group.name}</span>
-                  <span className="group-tab__count">{counts.byGroup.get(group.id) ?? 0}</span>
                 </button>
                 <button
                   type="button"
@@ -359,7 +341,6 @@ export function GroupBar({
             onClick={(event) => handleSelectTab("ungrouped", event)}
           >
             <span className="group-tab__label">未分组</span>
-            <span className="group-tab__count">{counts.ungrouped}</span>
           </button>
 
           {creating && (

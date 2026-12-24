@@ -448,7 +448,6 @@ export default function App() {
               >
                 <GroupBar
                   groups={groups}
-                  notes={notes}
                   active={activeFilter}
                   onSelect={handleSelectFilter}
                   onCreate={createGroup}

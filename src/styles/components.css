@@ -269,7 +269,7 @@
 }
 
 /* ============================================================
- * 分组导航栏（水平滚轮支持 + 数量角标 + 优雅选中态）
+ * 分组导航栏（水平滚轮支持 + 优雅选中态 + 悬停管理菜单）
  * ============================================================ */
 .group-bar {
   position: relative;
@@ -305,9 +305,8 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   height: 28px;
-  padding: 0 8px 0 11px;
+  padding: 0 11px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   color: var(--text-secondary);
@@ -355,12 +354,12 @@
 .group-tab__trigger {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   height: 100%;
-  padding: 0 8px 0 11px;
+  padding: 0 11px;
   border-radius: inherit;
   color: inherit;
   font: inherit;
+  transition: padding-right 0.14s ease;
 }
 
 .group-tab__trigger:focus-visible {
@@ -373,51 +372,43 @@
   text-overflow: ellipsis;
 }
 
-.group-tab__count {
-  min-width: 18px;
-  text-align: center;
-  font-size: 10.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
-  transition: opacity 0.14s ease, color 0.15s ease;
-}
-
-.group-tab--active .group-tab__count {
-  color: var(--accent-text);
-  opacity: 0.8;
-}
-
-/* 悬停或打开菜单时在计数槽位原位浮现管理按钮，零横向抖动且选中态保持干净对称 */
+/* 悬停、打开菜单或键盘聚焦时平滑展开管理按钮；常态与选中态保持纯文字对称胶囊 */
 .group-tab__more {
-  position: absolute;
-  top: 50%;
-  right: 7px;
-  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
+  width: 0;
   height: 20px;
+  margin-right: 0;
   border-radius: var(--radius-pill);
   color: var(--text-secondary);
   opacity: 0;
+  overflow: hidden;
   pointer-events: none;
+  flex-shrink: 0;
   transition:
+    width 0.14s ease,
+    margin-right 0.14s ease,
     opacity 0.14s ease,
     background-color 0.14s ease,
     color 0.14s ease;
 }
 
-.group-tab--custom:hover .group-tab__count,
-.group-tab--menu-open .group-tab__count,
-.group-tab--custom:has(.group-tab__more:focus-visible) .group-tab__count {
-  opacity: 0;
+.group-tab__more > svg {
+  flex-shrink: 0;
+}
+
+.group-tab--custom:hover .group-tab__trigger,
+.group-tab--menu-open .group-tab__trigger,
+.group-tab--custom:has(.group-tab__more:focus-visible) .group-tab__trigger {
+  padding-right: 2px;
 }
 
 .group-tab--custom:hover .group-tab__more,
 .group-tab--menu-open .group-tab__more,
 .group-tab__more:focus-visible {
+  width: 20px;
+  margin-right: 3px;
   opacity: 1;
   pointer-events: auto;
 }
