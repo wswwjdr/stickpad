@@ -29,6 +29,15 @@ export async function expandDock(): Promise<void> {
 }
 
 /**
+ * 通知宿主前端滑回边缘的收起动画已完成，立即原子收缩为贴边手柄。
+ *
+ * @returns 请求完成后无返回值
+ */
+export async function finishCollapseDock(): Promise<void> {
+  return invoke("finish_collapse_dock");
+}
+
+/**
  * 将组字状态同步给宿主，避免候选框引起的暂时失焦收起面板。
  *
  * @param composing 是否正在拼音/组字

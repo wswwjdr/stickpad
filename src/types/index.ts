@@ -19,7 +19,7 @@ export type MoveGroupFilter = number | "ungrouped" | null;
 
 export type SnapEdge = "top" | "left" | "right";
 
-export type DockMode = "normal" | "docked" | "expanded";
+export type DockMode = "normal" | "docked" | "expanded" | "collapsing";
 
 export type Theme = "light" | "dark" | "paper";
 

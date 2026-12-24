@@ -14,6 +14,9 @@ use tauri::{
     Emitter, Manager, WindowEvent,
 };
 
+/// 收起动画兜底超时（毫秒）：前端正常在约 180ms 内主动提交，此超时防止 WebView 节流时卡在隐藏态。
+const COLLAPSE_FALLBACK_MS: u64 = 280;
+
 /// 处理尚未取消的主窗口失焦。系统文件对话框会禁用父窗口，此时保留面板。
 ///
 /// `window` 为主窗口，`state` 为应用状态，返回处理结果，失败时提供错误信息。
@@ -24,8 +27,20 @@ fn handle_pending_blur(window: &tauri::WebviewWindow, state: &AppState) -> Resul
         return Ok(());
     }
 
-    if let Some(view) = dock::set_expanded(window, state, false)? {
-        window.emit("dock-state-changed", view).map_err(|e| e.to_string())?;
+    if let Some(token) = dock::begin_collapse(window, state)? {
+        let app = window.app_handle().clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(COLLAPSE_FALLBACK_MS));
+            let app_inner = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(win) = app_inner.get_webview_window("main") {
+                    let st = win.state::<AppState>();
+                    if let Err(error) = dock::commit_collapse(&win, &st, Some(token)) {
+                        eprintln!("失焦收起兜底失败: {error}");
+                    }
+                }
+            });
+        });
     }
     Ok(())
 }
@@ -47,15 +62,30 @@ fn set_ime_composing(
     Ok(())
 }
 
-/// 记录主窗口焦点变化，失焦后恢复置顶并处理贴边面板。
+/// 记录主窗口焦点变化，失焦后恢复置顶并处理贴边面板；收起过渡中被重新点击时平滑还原展开态。
 ///
 /// `app` 为应用句柄，`focused` 表示主窗口是否获得焦点。无返回值。
 fn handle_window_focus(app: &tauri::AppHandle, focused: bool) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    state.dock_focus.lock().unwrap().set_focused(focused);
+    let cancelled_collapse = state.dock_focus.lock().unwrap().set_focused(focused);
     if focused {
+        if cancelled_collapse {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let app_inner = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    let Some(window) = app_inner.get_webview_window("main") else {
+                        return;
+                    };
+                    let state = window.state::<AppState>();
+                    if let Ok(layout) = db::get_layout(&state) {
+                        let _ = window.emit("dock-state-changed", layout.view());
+                    }
+                });
+            });
+        }
         return;
     }
 
@@ -313,16 +343,28 @@ fn expand_dock(
     Ok(())
 }
 
+/// 前端滑回边缘动画结束后调用，原子收缩主窗口为贴边手柄。
+///
+/// `window` 为主窗口，`state` 为应用状态。成功返回空值，失败返回错误信息。
+#[tauri::command]
+fn finish_collapse_dock(
+    window: tauri::WebviewWindow,
+    state: tauri::State<AppState>,
+) -> Result<(), String> {
+    dock::commit_collapse(&window, &state, None)
+}
+
 /// 隐藏应用句柄对应的主窗口，记录托盘可见性，无返回值。
 fn hide_main_window(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
 
-    let _ = window.hide();
     if let Some(state) = app.try_state::<AppState>() {
+        state.dock_focus.lock().unwrap().cancel_collapse();
         let _ = db::save_visibility(&state, false);
     }
+    let _ = window.hide();
 }
 
 /// 显示并激活应用句柄对应的主窗口，记录可见性，无返回值。
@@ -466,6 +508,7 @@ pub fn run() {
             hide_to_tray,
             get_dock_state,
             expand_dock,
+            finish_collapse_dock,
             set_ime_composing,
             export_to_path,
             import_from_path,

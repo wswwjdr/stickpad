@@ -1,6 +1,6 @@
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useAnimationControls } from "framer-motion";
 import { AlertCircle } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { hideToTray } from "./api/window";
 import { GroupBar } from "./components/groups/GroupBar";
 import { DockHandle } from "./components/layout/DockHandle";
@@ -14,9 +14,44 @@ import { useAppConfig } from "./hooks/useAppConfig";
 import { useDock } from "./hooks/useDock";
 import { useGroups } from "./hooks/useGroups";
 import { useNotes } from "./hooks/useNotes";
-import type { GroupFilter, ImportSnapshot, Theme } from "./types";
+import type { DockMode, GroupFilter, ImportSnapshot, SnapEdge, Theme } from "./types";
 
 type AppView = "notes" | "settings";
+
+/**
+ * 计算面板收进指定吸附边缘时的起始/结束位移。
+ *
+ * @param edge 吸附边方向
+ * @returns 对应边缘方向的百分比位移
+ */
+function edgeHiddenOffset(edge: SnapEdge | null): { x: string; y: string } {
+  if (edge === "left") {
+    return { x: "-100%", y: "0%" };
+  }
+  if (edge === "right") {
+    return { x: "100%", y: "0%" };
+  }
+  if (edge === "top") {
+    return { x: "0%", y: "-100%" };
+  }
+  return { x: "0%", y: "0%" };
+}
+
+/**
+ * 计算贴边手柄从对应屏幕边缘探出的初始像素位移。
+ *
+ * @param edge 吸附边方向
+ * @returns 手柄初始像素位移
+ */
+function handlePeekOffset(edge: SnapEdge | null): { x: number; y: number } {
+  if (edge === "left") {
+    return { x: -16, y: 0 };
+  }
+  if (edge === "right") {
+    return { x: 16, y: 0 };
+  }
+  return { x: 0, y: -16 };
+}
 
 /**
  * StickPad 根容器：协调浮动态 / 贴边胶囊态 / 临时展开态、三套主题与主列表/设置页切换。
@@ -61,7 +96,19 @@ export default function App() {
     remove: removeGroup,
     replaceAll: replaceAllGroups,
   } = useGroups();
-  const { dockState, startDrag, expandDock } = useDock();
+  const {
+    dockState,
+    preparingExpand,
+    startDrag,
+    scheduleExpandDock,
+    cancelExpandDock,
+    commitCollapseDock,
+  } = useDock();
+
+  const panelControls = useAnimationControls();
+  const prevDockModeRef = useRef<DockMode | null>(null);
+  const panelAnimSeqRef = useRef(0);
+  const panelOpacityRef = useRef(0.95);
 
   useEffect(() => {
     document.documentElement.dataset.theme = config.theme;
@@ -96,10 +143,93 @@ export default function App() {
         : activeFilter;
 
   const isDocked = dockState.mode === "docked";
-  const isDockExpanded = dockState.mode === "expanded";
+  const isDockPanel = dockState.mode === "expanded" || dockState.mode === "collapsing";
   const panelOpacity = previewOpacity ?? config.window_opacity;
   const dockOpacity = previewDockOpacity ?? config.dock_opacity;
   const panelError = noteError ?? groupError ?? configError;
+  panelOpacityRef.current = panelOpacity;
+
+  useLayoutEffect(() => {
+    const prevMode = prevDockModeRef.current;
+    const nextMode = dockState.mode;
+    prevDockModeRef.current = nextMode;
+    const seq = ++panelAnimSeqRef.current;
+    const targetOpacity = panelOpacityRef.current;
+
+    if (nextMode === "docked") {
+      panelControls.stop();
+      panelControls.set({
+        ...edgeHiddenOffset(dockState.edge),
+        scale: 1,
+        opacity: 0,
+      });
+      return;
+    }
+
+    if (nextMode === "expanded") {
+      if (prevMode === "docked") {
+        panelControls.set({
+          ...edgeHiddenOffset(dockState.edge),
+          scale: 1,
+          opacity: Math.min(targetOpacity, 0.35),
+        });
+      }
+      void panelControls.start({
+        x: "0%",
+        y: "0%",
+        scale: 1,
+        opacity: targetOpacity,
+        transition: {
+          x: { duration: 0.24, ease: [0.16, 1, 0.3, 1] },
+          y: { duration: 0.24, ease: [0.16, 1, 0.3, 1] },
+          scale: { duration: 0.2, ease: [0.16, 1, 0.3, 1] },
+          opacity: { duration: 0.16, ease: "easeOut" },
+        },
+      });
+      return;
+    }
+
+    if (nextMode === "collapsing") {
+      void panelControls
+        .start({
+          ...edgeHiddenOffset(dockState.edge),
+          scale: 1,
+          opacity: 0,
+          transition: {
+            x: { duration: 0.18, ease: [0.32, 0, 0.67, 0] },
+            y: { duration: 0.18, ease: [0.32, 0, 0.67, 0] },
+            opacity: { duration: 0.15, ease: "easeIn" },
+          },
+        })
+        .then(() => {
+          if (panelAnimSeqRef.current === seq) {
+            commitCollapseDock();
+          }
+        });
+      return;
+    }
+
+    // normal 浮动态：首次启动或从贴边手柄拖离恢复时轻盈淡入。
+    if (prevMode === null || prevMode === "docked") {
+      panelControls.set({ x: "0%", y: "0%", scale: 0.95, opacity: 0 });
+    }
+    void panelControls.start({
+      x: "0%",
+      y: "0%",
+      scale: 1,
+      opacity: targetOpacity,
+      transition: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
+    });
+  }, [dockState.mode, dockState.edge, panelControls, commitCollapseDock]);
+
+  useEffect(() => {
+    if (dockState.mode === "normal" || dockState.mode === "expanded") {
+      void panelControls.start({
+        opacity: panelOpacity,
+        transition: { duration: 0.1, ease: "easeOut" },
+      });
+    }
+  }, [panelOpacity, dockState.mode, panelControls]);
 
   /**
    * 退出批量整理模式并清空勾选集合。
@@ -258,17 +388,16 @@ export default function App() {
   };
 
   const stageEdgeClass =
-    isDockExpanded && dockState.edge ? ` window-stage--dock-${dockState.edge}` : "";
-  const panelEdgeClass = isDockExpanded && dockState.edge ? ` panel--dock-${dockState.edge}` : "";
+    isDockPanel && dockState.edge ? ` window-stage--dock-${dockState.edge}` : "";
+  const panelEdgeClass = isDockPanel && dockState.edge ? ` panel--dock-${dockState.edge}` : "";
+  const handleInitial = handlePeekOffset(dockState.edge);
 
   // 收起时保留面板组件，避免切换窗口丢失未提交的便贴和设置。
   const panel = (
     <div className={`window-stage${stageEdgeClass}`} hidden={isDocked}>
       <motion.div
         className={`panel${panelEdgeClass}${panelOpacity <= 0 ? " panel--transparent" : ""}`}
-        initial={{ opacity: 0, scale: 0.98 }}
-        animate={{ opacity: panelOpacity, scale: 1 }}
-        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+        animate={panelControls}
       >
         <PanelHeader
           view={view}
@@ -375,14 +504,24 @@ export default function App() {
   return (
     <>
       {panel}
-      {isDocked && (
+      {isDocked && !preparingExpand && (
         <motion.div
+          key={`dock-${dockState.edge ?? "top"}`}
           className="dock-shell"
-          initial={{ opacity: 0, scale: 0.92 }}
-          animate={{ opacity: dockOpacity, scale: 1 }}
-          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+          initial={{ opacity: 0, x: handleInitial.x, y: handleInitial.y }}
+          animate={{ opacity: dockOpacity, x: 0, y: 0 }}
+          transition={{
+            x: { type: "spring", stiffness: 460, damping: 32, mass: 0.7 },
+            y: { type: "spring", stiffness: 460, damping: 32, mass: 0.7 },
+            opacity: { duration: 0.14, ease: "easeOut" },
+          }}
         >
-          <DockHandle edge={dockState.edge} onMouseEnter={expandDock} onMouseDown={startDrag} />
+          <DockHandle
+            edge={dockState.edge}
+            onMouseEnter={scheduleExpandDock}
+            onMouseLeave={cancelExpandDock}
+            onMouseDown={startDrag}
+          />
         </motion.div>
       )}
     </>

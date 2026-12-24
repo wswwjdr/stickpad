@@ -12,22 +12,60 @@ const SNAP_ENTER_THRESHOLD_LOGICAL: f64 = 12.0;
 /// 已吸附态脱离边缘的逻辑像素阈值：略大于进入阈值以形成滞回，沿边微调不误脱离。
 const SNAP_LEAVE_THRESHOLD_LOGICAL: f64 = 28.0;
 
-/// 窗口重新激活时取消尚未处理的失焦，防止输入法候选框导致误收起。
+/// 协调主窗口焦点、输入法组字与贴边收起动画，避免误收起或动画竞态。
 #[derive(Default)]
 pub struct DockFocus {
     pub composing: bool,
     blur_pending: bool,
+    collapsing: bool,
+    collapse_token: u64,
 }
 
 impl DockFocus {
-    /// 根据主窗口是否获得焦点（`focused`）更新待处理状态，无返回值。
-    pub fn set_focused(&mut self, focused: bool) {
+    /// 根据主窗口是否获得焦点（`focused`）更新待处理状态；若打断了正在进行的收起动画则返回 true。
+    pub fn set_focused(&mut self, focused: bool) -> bool {
         self.blur_pending = !focused;
+        if focused && self.collapsing {
+            self.collapsing = false;
+            self.collapse_token = self.collapse_token.wrapping_add(1);
+            return true;
+        }
+        false
     }
 
     /// 组字期间保留失焦事件，返回本次是否应处理该事件。
     pub fn take_blur(&mut self) -> bool {
         !self.composing && std::mem::take(&mut self.blur_pending)
+    }
+
+    /// 标记开始执行贴边收起动画并返回本轮唯一令牌，供兜底定时器与前端完成回调核对。
+    pub fn begin_collapse(&mut self) -> u64 {
+        self.collapsing = true;
+        self.collapse_token = self.collapse_token.wrapping_add(1);
+        self.collapse_token
+    }
+
+    /// 取消尚未落地的贴边收起动画并失效旧令牌。
+    pub fn cancel_collapse(&mut self) {
+        if self.collapsing {
+            self.collapsing = false;
+            self.collapse_token = self.collapse_token.wrapping_add(1);
+        }
+    }
+
+    /// 消费正在进行的收起动画状态；传入令牌不匹配或已取消时返回 false。
+    pub fn finish_collapse(&mut self, expected_token: Option<u64>) -> bool {
+        if !self.collapsing {
+            return false;
+        }
+        if let Some(token) = expected_token {
+            if token != self.collapse_token {
+                return false;
+            }
+        }
+        self.collapsing = false;
+        self.collapse_token = self.collapse_token.wrapping_add(1);
+        true
     }
 }
 
@@ -172,6 +210,46 @@ impl Bounds {
     }
 }
 
+/// 在 Windows 下通过单次 SetWindowPos 原子更新窗口位置与物理尺寸，消除展开/收起时的两段式闪跳。
+#[cfg(windows)]
+fn apply_window_bounds(
+    window: &WebviewWindow,
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+    };
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+    // SAFETY: 在主线程调用，仅同步更新当前窗口矩形，不改 Z-order 且不抢焦点。
+    let ok = unsafe {
+        SetWindowPos(
+            hwnd.0,
+            std::ptr::null_mut(),
+            position.x,
+            position.y,
+            size.width as i32,
+            size.height as i32,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+    if ok == 0 {
+        return Err("更新窗口位置与尺寸失败".into());
+    }
+    Ok(())
+}
+
+/// 非 Windows 平台回退为分别设置尺寸和位置。
+#[cfg(not(windows))]
+fn apply_window_bounds(
+    window: &WebviewWindow,
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+) -> Result<(), String> {
+    window.set_size(size).map_err(|e| e.to_string())?;
+    window.set_position(position).map_err(|e| e.to_string())
+}
+
 impl WindowLayout {
     /// 返回当前布局是否显示为固定尺寸的贴边手柄。
     fn collapsed(&self) -> bool {
@@ -251,19 +329,15 @@ impl WindowLayout {
                 .map_err(|e| e.to_string())?;
         }
 
+        let scale = window.scale_factor().map_err(|e| e.to_string())?;
         let size = self.display_size();
+        let physical_size = size.to_physical::<u32>(scale);
         let position = if self.edge == SnapEdge::None {
             self.position
         } else {
-            let scale = window.scale_factor().map_err(|e| e.to_string())?;
-            Bounds::work_area(window)?.dock_position(
-                self.edge,
-                self.anchor,
-                size.to_physical(scale),
-            )
+            Bounds::work_area(window)?.dock_position(self.edge, self.anchor, physical_size)
         };
-        window.set_size(size).map_err(|e| e.to_string())?;
-        window.set_position(position).map_err(|e| e.to_string())
+        apply_window_bounds(window, position, physical_size)
     }
 }
 
@@ -281,6 +355,7 @@ pub fn restore_on_startup(window: &WebviewWindow, state: &AppState) -> Result<()
 /// 结算主窗口的一次原生移动或缩放，返回布局保存和视图同步结果。
 pub fn finish_gesture(window: &WebviewWindow, gesture: Gesture) -> Result<(), String> {
     let state = window.state::<AppState>();
+    state.dock_focus.lock().unwrap().cancel_collapse();
     let mut layout = db::get_layout(&state).map_err(|e| e.to_string())?;
     let before = layout.clone();
     let bounds = Bounds {
@@ -314,6 +389,7 @@ pub fn set_expanded(
     state: &AppState,
     expanded: bool,
 ) -> Result<Option<DockViewState>, String> {
+    state.dock_focus.lock().unwrap().cancel_collapse();
     let mut layout = db::get_layout(state).map_err(|e| e.to_string())?;
     if layout.edge == SnapEdge::None || layout.expanded == expanded {
         return Ok(None);
@@ -326,6 +402,51 @@ pub fn set_expanded(
     layout.apply(window, true)?;
     db::save_layout(state, &layout).map_err(|e| e.to_string())?;
     Ok(Some(layout.view()))
+}
+
+/// 发起贴边面板收起过渡：先通知前端播放滑回边缘动画，保持窗口尺寸不变直至动画收尾。
+///
+/// `window` 为主窗口，`state` 为应用状态。若当前为已展开的贴边面板，返回本轮过渡令牌。
+pub fn begin_collapse(window: &WebviewWindow, state: &AppState) -> Result<Option<u64>, String> {
+    let layout = db::get_layout(state).map_err(|e| e.to_string())?;
+    if layout.edge == SnapEdge::None || !layout.expanded {
+        return Ok(None);
+    }
+    let token = state.dock_focus.lock().unwrap().begin_collapse();
+    window
+        .emit(
+            "dock-state-changed",
+            DockViewState {
+                mode: "collapsing",
+                edge: Some(layout.edge),
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(Some(token))
+}
+
+/// 落地已发起的贴边收起动画：原子收缩窗口为贴边手柄并同步视图状态。
+///
+/// `window` 为主窗口，`state` 为应用状态，`expected_token` 为兜底定时器携带的令牌（前端回调传 None）。
+pub fn commit_collapse(
+    window: &WebviewWindow,
+    state: &AppState,
+    expected_token: Option<u64>,
+) -> Result<(), String> {
+    if !state
+        .dock_focus
+        .lock()
+        .unwrap()
+        .finish_collapse(expected_token)
+    {
+        return Ok(());
+    }
+    if let Some(view) = set_expanded(window, state, false)? {
+        window
+            .emit("dock-state-changed", view)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -477,5 +598,21 @@ mod tests {
         cross_edge.finish(Gesture::Move, bounds(1530, 200, 384, 540), &area, 1.0);
         assert_eq!(cross_edge.edge, SnapEdge::Right);
         assert!(!cross_edge.expanded);
+    }
+
+    /// 验证收起过渡令牌只能消费一次，且重新聚焦会中断收起并使旧令牌失效。
+    #[test]
+    fn collapse_token_is_single_use_and_cancelled_on_refocus() {
+        let mut focus = DockFocus::default();
+        let token1 = focus.begin_collapse();
+        assert!(focus.finish_collapse(Some(token1)));
+        assert!(!focus.finish_collapse(Some(token1)));
+        assert!(!focus.finish_collapse(None));
+
+        let token2 = focus.begin_collapse();
+        assert!(focus.set_focused(true));
+        assert!(!focus.set_focused(true));
+        assert!(!focus.finish_collapse(Some(token2)));
+        assert!(!focus.finish_collapse(None));
     }
 }

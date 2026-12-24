@@ -1755,6 +1755,7 @@
 
 .dock-handle:hover {
   border-color: var(--accent);
+  background: var(--surface-card-hover);
 }
 
 .dock-handle--top {
@@ -1775,8 +1776,11 @@
 .dock-handle__pill {
   border-radius: var(--radius-pill);
   background: var(--accent);
-  opacity: 0.78;
-  transition: opacity 0.16s ease, transform 0.16s ease;
+  opacity: 0.76;
+  transition:
+    opacity 0.16s ease,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.18s ease;
 }
 
 .dock-handle--top .dock-handle__pill {
@@ -1792,5 +1796,14 @@
 
 .dock-handle:hover .dock-handle__pill {
   opacity: 1;
-  transform: scale(1.12);
+  box-shadow: 0 0 8px var(--accent-ring);
+}
+
+.dock-handle--top:hover .dock-handle__pill {
+  transform: scaleX(1.24);
+}
+
+.dock-handle--left:hover .dock-handle__pill,
+.dock-handle--right:hover .dock-handle__pill {
+  transform: scaleY(1.24);
 }
