@@ -7,7 +7,10 @@ use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Webvi
 
 const DOCK_ICON_ALONG: f64 = 72.0;
 const DOCK_ICON_CROSS: f64 = 18.0;
-const SNAP_THRESHOLD: f64 = 56.0;
+/// 浮动态触发吸附的逻辑像素阈值：仅在窗口真正贴近边缘时吸附，避免留白停靠被误吸走。
+const SNAP_ENTER_THRESHOLD_LOGICAL: f64 = 12.0;
+/// 已吸附态脱离边缘的逻辑像素阈值：略大于进入阈值以形成滞回，沿边微调不误脱离。
+const SNAP_LEAVE_THRESHOLD_LOGICAL: f64 = 28.0;
 
 /// 窗口重新激活时取消尚未处理的失焦，防止输入法候选框导致误收起。
 #[derive(Default)]
@@ -122,11 +125,11 @@ impl Bounds {
         }
     }
 
-    /// 从工作区的上、左、右边缘中返回阈值内最近的一条，无匹配时返回 None 边。
-    fn nearest_edge(&self, area: &Self) -> SnapEdge {
+    /// 从工作区的上、左、右边缘中返回给定物理像素阈值内最近的一条，无匹配时返回 None 边。
+    fn nearest_edge(&self, area: &Self, threshold: f64) -> SnapEdge {
         [SnapEdge::Top, SnapEdge::Left, SnapEdge::Right]
             .into_iter()
-            .filter(|&edge| self.distance(edge, area) <= SNAP_THRESHOLD)
+            .filter(|&edge| self.distance(edge, area) <= threshold)
             .min_by(|&a, &b| self.distance(a, area).total_cmp(&self.distance(b, area)))
             .unwrap_or(SnapEdge::None)
     }
@@ -213,10 +216,12 @@ impl WindowLayout {
                 self.size = config::panel_size(size.width, size.height);
             }
             Gesture::Move => {
+                let enter_threshold = SNAP_ENTER_THRESHOLD_LOGICAL * scale;
+                let leave_threshold = SNAP_LEAVE_THRESHOLD_LOGICAL * scale;
                 if self.edge == SnapEdge::None {
-                    self.edge = bounds.nearest_edge(area);
-                } else if bounds.distance(self.edge, area).abs() > SNAP_THRESHOLD {
-                    self.edge = SnapEdge::None;
+                    self.edge = bounds.nearest_edge(area, enter_threshold);
+                } else if bounds.distance(self.edge, area) > leave_threshold {
+                    self.edge = bounds.nearest_edge(area, enter_threshold);
                     self.expanded = false;
                 }
             }
@@ -434,5 +439,43 @@ mod tests {
             focus.composing = false;
             assert_eq!(focus.take_blur(), !refocused);
         }
+    }
+
+    /// 验证进入/脱离吸附阈值按 DPI 缩放且具备滞回：留有明显间隙时不误吸，贴边后才吸附，跨边拖动可直接切换吸附边。
+    #[test]
+    fn snap_thresholds_scale_with_dpi_and_use_hysteresis() {
+        let area = bounds(0, 0, 1920, 1080);
+
+        // 100% DPI 下距顶部 30px（留白停靠）不应吸附
+        let mut layout = floating();
+        layout.finish(Gesture::Move, bounds(400, 30, 384, 540), &area, 1.0);
+        assert_eq!(layout.edge, SnapEdge::None);
+
+        // 150% DPI 下距顶部 18px（= 12 逻辑 px）应触发顶部吸附
+        layout.finish(Gesture::Move, bounds(400, 18, 576, 810), &area, 1.5);
+        assert_eq!(layout.edge, SnapEdge::Top);
+
+        // 已吸附顶部时向下轻抖 24px（<= 28 逻辑 px）不脱离
+        let mut top_docked = WindowLayout {
+            edge: SnapEdge::Top,
+            expanded: false,
+            ..floating()
+        };
+        top_docked.finish(Gesture::Move, bounds(500, 24, 72, 18), &area, 1.0);
+        assert_eq!(top_docked.edge, SnapEdge::Top);
+
+        // 向下拖离超过 28 逻辑 px 恢复浮动
+        top_docked.finish(Gesture::Move, bounds(500, 35, 72, 18), &area, 1.0);
+        assert_eq!(top_docked.edge, SnapEdge::None);
+
+        // 从顶部直接拖至右侧贴边时直接切到右侧吸附
+        let mut cross_edge = WindowLayout {
+            edge: SnapEdge::Top,
+            expanded: true,
+            ..floating()
+        };
+        cross_edge.finish(Gesture::Move, bounds(1530, 200, 384, 540), &area, 1.0);
+        assert_eq!(cross_edge.edge, SnapEdge::Right);
+        assert!(!cross_edge.expanded);
     }
 }
