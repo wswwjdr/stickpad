@@ -6,6 +6,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   window_opacity: 0.95,
   dock_opacity: 0.72,
   theme: "light",
+  show_group_badge: false,
 };
 
 /**
@@ -21,6 +22,10 @@ export function normalizeAppConfig(raw: Partial<AppConfig>): AppConfig {
     window_opacity: raw.window_opacity ?? DEFAULT_CONFIG.window_opacity,
     dock_opacity: raw.dock_opacity ?? DEFAULT_CONFIG.dock_opacity,
     theme,
+    show_group_badge:
+      typeof raw.show_group_badge === "boolean"
+        ? raw.show_group_badge
+        : DEFAULT_CONFIG.show_group_badge,
   };
 }
 
@@ -45,6 +50,7 @@ export async function saveSettings(input: AppConfig): Promise<AppConfig> {
     windowOpacity: input.window_opacity,
     dockOpacity: input.dock_opacity,
     theme: input.theme,
+    showGroupBadge: input.show_group_badge,
   });
   return normalizeAppConfig(raw);
 }

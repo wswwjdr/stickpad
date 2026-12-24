@@ -57,6 +57,7 @@ fn clamp_settings(cfg: AppConfig) -> AppConfig {
         window_opacity: config::clamp_window_opacity(cfg.window_opacity),
         dock_opacity: config::clamp_window_opacity(cfg.dock_opacity),
         theme: cfg.theme,
+        show_group_badge: cfg.show_group_badge,
     }
 }
 
@@ -392,6 +393,7 @@ mod tests {
                 window_opacity: 0.8,
                 dock_opacity: 0.6,
                 theme: config::Theme::Dark,
+                show_group_badge: true,
             },
         )
         .unwrap();
@@ -436,6 +438,7 @@ mod tests {
         let settings = db::get_settings(&state).unwrap();
         assert_eq!(settings.window_opacity, 0.8);
         assert!(matches!(settings.theme, config::Theme::Dark));
+        assert!(settings.show_group_badge);
 
         assert_eq!(db::get_layout(&state).unwrap(), layout);
 

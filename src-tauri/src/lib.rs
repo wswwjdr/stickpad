@@ -264,18 +264,20 @@ fn get_config(state: tauri::State<AppState>) -> Result<config::AppConfig, String
     db::get_settings(&state).map_err(|e| e.to_string())
 }
 
-/// 将窗口与手柄透明度、主题保存到应用状态，返回校验后的外观配置或写入错误。
+/// 将窗口与手柄透明度、主题及卡片分组展示开关保存到应用状态，返回校验后的外观配置或写入错误。
 #[tauri::command]
 fn save_settings(
     state: tauri::State<AppState>,
     window_opacity: f64,
     dock_opacity: f64,
     theme: config::Theme,
+    show_group_badge: bool,
 ) -> Result<config::AppConfig, String> {
     let cfg = config::AppConfig {
         window_opacity: config::clamp_window_opacity(window_opacity),
         dock_opacity: config::clamp_window_opacity(dock_opacity),
         theme,
+        show_group_badge,
     };
     db::save_settings(&state, &cfg).map_err(|e| e.to_string())?;
     Ok(cfg)

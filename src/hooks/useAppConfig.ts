@@ -3,17 +3,24 @@ import { DEFAULT_CONFIG, getConfig, resetSettings, saveSettings } from "../api/c
 import type { AppConfig } from "../types";
 
 /**
- * 管理应用配置状态（透明度与主题），所有写操作均以返回值直接更新状态。
+ * 管理应用配置状态（透明度、主题与卡片分组显示开关），所有写操作均以返回值直接更新状态。
  *
- * @returns 配置状态及保存、重置、全量替换方法
+ * @returns 配置状态、加载与错误信息，以及保存、重置、全量替换方法
  */
 export function useAppConfig() {
   const [config, setConfig] = useState<AppConfig>(DEFAULT_CONFIG);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     void getConfig()
-      .then(setConfig)
+      .then((loaded) => {
+        setError(null);
+        setConfig(loaded);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : String(err));
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -24,9 +31,15 @@ export function useAppConfig() {
    * @returns 生效后的配置
    */
   const save = useCallback(async (input: AppConfig) => {
-    const updated = await saveSettings(input);
-    setConfig(updated);
-    return updated;
+    try {
+      setError(null);
+      const updated = await saveSettings(input);
+      setConfig(updated);
+      return updated;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      throw err;
+    }
   }, []);
 
   /**
@@ -35,9 +48,15 @@ export function useAppConfig() {
    * @returns 默认配置
    */
   const reset = useCallback(async () => {
-    const updated = await resetSettings();
-    setConfig(updated);
-    return updated;
+    try {
+      setError(null);
+      const updated = await resetSettings();
+      setConfig(updated);
+      return updated;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      throw err;
+    }
   }, []);
 
   /**
@@ -46,8 +65,9 @@ export function useAppConfig() {
    * @param nextConfig 最新配置对象
    */
   const replaceConfig = useCallback((nextConfig: AppConfig) => {
+    setError(null);
     setConfig(nextConfig);
   }, []);
 
-  return { config, loading, save, reset, replaceConfig };
+  return { config, loading, error, save, reset, replaceConfig };
 }

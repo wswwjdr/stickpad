@@ -12,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -23,6 +24,10 @@ import { copyNote } from "../../api/notes";
 import type { Group, Note } from "../../types";
 import { maskSensitiveContent } from "../../utils/maskContent";
 import { DropdownMenu, type DropdownAnchor, type DropdownMenuItem } from "../ui/DropdownMenu";
+import { NoteHoverPreview } from "../ui/NoteHoverPreview";
+
+const HOVER_PREVIEW_DELAY_MS = 320;
+const ACTIONS_OVERLAP_BUFFER_PX = 6;
 
 interface NoteCardProps {
   note: Note;
@@ -85,10 +90,18 @@ export function NoteCard({
   const [positionDraft, setPositionDraft] = useState(String(index));
   const [groupMenuAnchor, setGroupMenuAnchor] = useState<DropdownAnchor | null>(null);
   const [contextAnchor, setContextAnchor] = useState<DropdownAnchor | null>(null);
+  const [previewRect, setPreviewRect] = useState<DOMRect | null>(null);
 
+  const cardRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const contentTextRef = useRef<HTMLSpanElement>(null);
+  const remarkRef = useRef<HTMLSpanElement>(null);
+  const groupTagRef = useRef<HTMLSpanElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const positionInputRef = useRef<HTMLInputElement>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
 
   const groupName =
     note.group_id === null ? null : (groups.find((g) => g.id === note.group_id)?.name ?? null);
@@ -125,13 +138,63 @@ export function NoteCard({
     }
   }, [positionEditing]);
 
+  /**
+   * 立即取消待触发的悬浮预览计时器并关闭当前预览浮层。
+   */
+  const hidePreview = useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setPreviewRect(null);
+  }, []);
+
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
     };
   }, []);
+
+  useEffect(() => {
+    if (editing || dragging || copied || contextAnchor !== null) {
+      hidePreview();
+    }
+  }, [editing, dragging, copied, contextAnchor, hidePreview]);
+
+  useEffect(() => {
+    if (previewRect === null) {
+      return;
+    }
+
+    /**
+     * 按下 Escape 时关闭悬浮预览浮层。
+     *
+     * @param event 全局键盘事件
+     */
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        hidePreview();
+      }
+    };
+
+    window.addEventListener("scroll", hidePreview, { capture: true, passive: true });
+    window.addEventListener("wheel", hidePreview, { passive: true });
+    window.addEventListener("resize", hidePreview);
+    window.addEventListener("blur", hidePreview);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("scroll", hidePreview, true);
+      window.removeEventListener("wheel", hidePreview);
+      window.removeEventListener("resize", hidePreview);
+      window.removeEventListener("blur", hidePreview);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [previewRect, hidePreview]);
 
   /**
    * 写入剪贴板并触发扫光 + 左侧高亮条 + 胶囊反馈动效。
@@ -283,7 +346,64 @@ export function NoteCard({
   const canMoveUp = index > 1;
   const canMoveDown = index < total;
   const displayContent = note.is_sensitive ? maskSensitiveContent(note.content) : note.content;
-  const hasMetaRow = note.remark.length > 0 || (showGroupBadge && groupName !== null);
+  const visibleGroupName = showGroupBadge ? groupName : null;
+  const hasMetaRow = note.remark.length > 0 || visibleGroupName !== null;
+
+  /**
+   * 判断当前单行展示是否存在截断、换行折叠或被悬浮操作栏遮挡的情况。
+   *
+   * @returns 需要展示悬浮完整预览时返回 true
+   */
+  const needsHoverPreview = (): boolean => {
+    const contentEl = contentRef.current;
+    const contentTextEl = contentTextRef.current;
+    const remarkEl = remarkRef.current;
+    const groupEl = groupTagRef.current;
+    const actionsEl = actionsRef.current;
+
+    if (contentEl && contentEl.scrollWidth > contentEl.clientWidth + 1) {
+      return true;
+    }
+    if (remarkEl && remarkEl.scrollWidth > remarkEl.clientWidth + 1) {
+      return true;
+    }
+    if (groupEl && groupEl.scrollWidth > groupEl.clientWidth + 1) {
+      return true;
+    }
+    if (/[\r\n]/.test(displayContent) || /[\r\n]/.test(note.remark)) {
+      return true;
+    }
+    if (!batchMode && actionsEl && contentTextEl) {
+      const textRight = contentTextEl.getBoundingClientRect().right;
+      const actionsLeft = actionsEl.getBoundingClientRect().left;
+      if (textRight > actionsLeft - ACTIONS_OVERLAP_BUFFER_PX) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  /**
+   * 鼠标停留在正文区域时延时检测是否需要弹出完整预览，避免快速划过列表时触发多余布局测量。
+   */
+  const schedulePreview = () => {
+    if (editing || dragging || copied || contextAnchor !== null) {
+      return;
+    }
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+    }
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      if (!needsHoverPreview()) {
+        return;
+      }
+      const rect = cardRef.current?.getBoundingClientRect() ?? null;
+      if (rect) {
+        setPreviewRect(rect);
+      }
+    }, HOVER_PREVIEW_DELAY_MS);
+  };
 
   const groupPickerItems: DropdownMenuItem[] = [
     {
@@ -366,6 +486,7 @@ export function NoteCard({
       }}
     >
       <motion.div
+        ref={cardRef}
         className={`note-card${dragging ? " note-card--dragging" : ""}${
           editing ? " note-card--editing" : ""
         }${batchMode ? " note-card--batch" : ""}${selected ? " note-card--selected" : ""}${
@@ -375,17 +496,22 @@ export function NoteCard({
           scale: dragging ? 1.02 : copied ? [1, 0.992, 1.008, 1] : 1,
         }}
         transition={{ duration: copied ? 0.32 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+        onPointerDown={hidePreview}
         onClick={() => {
           if (batchMode) {
             onToggleSelected(note.id);
           }
         }}
-        onDoubleClick={() => void triggerCopy()}
+        onDoubleClick={() => {
+          hidePreview();
+          void triggerCopy();
+        }}
         onContextMenu={(event) => {
           if (batchMode || editing) {
             return;
           }
           event.preventDefault();
+          hidePreview();
           setContextAnchor({ x: event.clientX, y: event.clientY });
         }}
       >
@@ -557,21 +683,29 @@ export function NoteCard({
         ) : (
           <div
             className="note-card__main"
-            title={[displayContent, ...(note.remark ? [note.remark] : [])].join("\n")}
+            onMouseEnter={schedulePreview}
+            onMouseLeave={hidePreview}
           >
             <div
+              ref={contentRef}
               className={`note-card__content${
                 note.is_sensitive ? " note-card__content--masked" : ""
               }`}
             >
-              {displayContent}
+              <span ref={contentTextRef}>{displayContent}</span>
             </div>
             {hasMetaRow && (
               <div className="note-card__meta">
-                {showGroupBadge && groupName && (
-                  <span className="note-card__tag note-card__tag--group">{groupName}</span>
+                {visibleGroupName && (
+                  <span ref={groupTagRef} className="note-card__tag note-card__tag--group">
+                    {visibleGroupName}
+                  </span>
                 )}
-                {note.remark && <span className="note-card__remark">{note.remark}</span>}
+                {note.remark && (
+                  <span ref={remarkRef} className="note-card__remark">
+                    {note.remark}
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -579,7 +713,9 @@ export function NoteCard({
 
         {!editing && !batchMode && !copied && !dragging && (
           <div
+            ref={actionsRef}
             className="note-card__actions"
+            onMouseEnter={hidePreview}
             onClick={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
           >
@@ -613,6 +749,15 @@ export function NoteCard({
           </div>
         )}
       </motion.div>
+
+      <NoteHoverPreview
+        open={previewRect !== null}
+        anchorRect={previewRect}
+        content={displayContent}
+        remark={note.remark}
+        groupName={visibleGroupName}
+        isSensitive={note.is_sensitive}
+      />
 
       <DropdownMenu
         open={groupMenuAnchor !== null}

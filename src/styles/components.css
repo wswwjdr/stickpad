@@ -711,7 +711,7 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 12px 13px;
+  padding: 11px 13px;
   border: 1px solid var(--border-card);
   border-radius: var(--radius-card);
   background: var(--surface-card);
@@ -763,7 +763,6 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding-top: 1px;
   flex-shrink: 0;
 }
 
@@ -855,25 +854,23 @@
   background: var(--accent);
 }
 
-/* 卡片正文区 */
+/* 卡片正文区（严格单行截断，完整内容交由悬浮预览承载） */
 .note-card__main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .note-card__content {
   color: var(--text-primary);
   font-size: 13.5px;
   font-weight: 500;
-  line-height: 1.48;
-  word-break: break-word;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  line-height: 22px;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .note-card__content--masked {
@@ -886,7 +883,7 @@
 .note-card__meta {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   min-width: 0;
 }
@@ -927,7 +924,7 @@
 /* 悬浮操作胶囊（绝对定位淡入，零文本跳动！） */
 .note-card__actions {
   position: absolute;
-  top: 6px;
+  top: 7.5px;
   right: 7px;
   z-index: 3;
   display: flex;
@@ -1267,6 +1264,77 @@
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
+}
+
+/* ============================================================
+ * 单行便贴悬浮完整预览浮层
+ * ============================================================ */
+.note-hover-preview {
+  position: fixed;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-popover);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.note-hover-preview__content {
+  min-height: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.note-hover-preview__content--masked {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+}
+
+.note-hover-preview__meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.note-hover-preview__group {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 550;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.note-hover-preview__remark {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* ============================================================

@@ -48,12 +48,9 @@ impl AppState {
                 dock_expanded INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS settings (
-                id INTEGER PRIMARY KEY,
-                window_opacity REAL NOT NULL DEFAULT 0.95,
-                dock_opacity REAL NOT NULL DEFAULT 0.72,
-                theme TEXT NOT NULL DEFAULT 'light'
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             );
-            INSERT OR IGNORE INTO settings (id) VALUES (1);
             ",
         )?;
         conn.execute(
@@ -639,34 +636,84 @@ pub fn get_layout(state: &AppState) -> rusqlite::Result<WindowLayout> {
     )
 }
 
-/// 读取应用状态中的主题和透明度，返回外观配置或数据库错误。
-pub fn get_settings(state: &AppState) -> rusqlite::Result<config::AppConfig> {
-    let conn = state.db.lock().unwrap();
-    conn.query_row(
-        "SELECT window_opacity, dock_opacity, theme FROM settings WHERE id = 1",
-        [],
-        |row| {
-            Ok(config::AppConfig {
-                window_opacity: row.get(0)?,
-                dock_opacity: row.get(1)?,
-                theme: theme_from_db(row.get(2)?)?,
-            })
-        },
-    )
+/// 将数据库中的布尔设置字符串转换为 bool，非法值返回列错误。
+fn bool_from_db(key: &str, value: &str) -> rusqlite::Result<bool> {
+    match value {
+        "1" | "true" => Ok(true),
+        "0" | "false" => Ok(false),
+        _ => Err(rusqlite::Error::InvalidColumnType(
+            1,
+            key.to_string(),
+            rusqlite::types::Type::Text,
+        )),
+    }
 }
 
-/// 把外观配置写入指定连接或导入事务，返回数据库写入结果。
+/// 将数据库中的浮点设置字符串转换为 f64，非法值返回列错误。
+fn f64_from_db(key: &str, value: &str) -> rusqlite::Result<f64> {
+    value.parse::<f64>().map_err(|_| {
+        rusqlite::Error::InvalidColumnType(1, key.to_string(), rusqlite::types::Type::Text)
+    })
+}
+
+/// 读取键值表中的外观与显示偏好，缺失项自动回落至默认值。
+pub fn get_settings(state: &AppState) -> rusqlite::Result<config::AppConfig> {
+    let conn = state.db.lock().unwrap();
+    let mut cfg = config::AppConfig::default();
+    let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+
+    for row in rows {
+        let (key, value) = row?;
+        match key.as_str() {
+            "window_opacity" => {
+                cfg.window_opacity = config::clamp_window_opacity(f64_from_db(&key, &value)?);
+            }
+            "dock_opacity" => {
+                cfg.dock_opacity = config::clamp_window_opacity(f64_from_db(&key, &value)?);
+            }
+            "theme" => {
+                cfg.theme = theme_from_db(value)?;
+            }
+            "show_group_badge" => {
+                cfg.show_group_badge = bool_from_db(&key, &value)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(cfg)
+}
+
+/// 把外观配置以键值对写入指定连接或导入事务，返回数据库写入结果。
 pub fn write_settings(conn: &Connection, cfg: &config::AppConfig) -> rusqlite::Result<()> {
-    conn.execute(
-        "UPDATE settings SET window_opacity = ?1, dock_opacity = ?2, theme = ?3 WHERE id = 1",
-        params![cfg.window_opacity, cfg.dock_opacity, theme_as_db(&cfg.theme)],
+    let entries = [
+        ("window_opacity", cfg.window_opacity.to_string()),
+        ("dock_opacity", cfg.dock_opacity.to_string()),
+        ("theme", theme_as_db(&cfg.theme).to_string()),
+        (
+            "show_group_badge",
+            if cfg.show_group_badge { "1" } else { "0" }.to_string(),
+        ),
+    ];
+    let mut stmt = conn.prepare(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     )?;
+    for (key, value) in entries {
+        stmt.execute(params![key, value])?;
+    }
     Ok(())
 }
 
-/// 将给定外观配置保存到应用数据库，返回写入结果。
+/// 将给定外观配置原子保存到应用数据库，返回写入结果。
 pub fn save_settings(state: &AppState, cfg: &config::AppConfig) -> rusqlite::Result<()> {
-    write_settings(&state.db.lock().unwrap(), cfg)
+    let mut conn = state.db.lock().unwrap();
+    let tx = conn.transaction()?;
+    write_settings(&tx, cfg)?;
+    tx.commit()?;
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -781,22 +828,26 @@ mod tests {
         fs::remove_file(path).unwrap();
     }
 
-    /// 验证外观默认值和三种主题的读写。无参数和返回值。
+    /// 验证外观默认值、三种主题及卡片分组展示开关的读写。无参数和返回值。
     #[test]
     fn settings_default_and_three_themes_roundtrip() {
         let (state, path) = create_state();
         let defaults = get_settings(&state).unwrap();
         assert_eq!(defaults.theme, crate::config::Theme::Light);
+        assert!(!defaults.show_group_badge);
 
-        for theme in [
-            crate::config::Theme::Dark,
-            crate::config::Theme::Paper,
-            crate::config::Theme::Light,
+        for (theme, show_group_badge) in [
+            (crate::config::Theme::Dark, true),
+            (crate::config::Theme::Paper, false),
+            (crate::config::Theme::Light, true),
         ] {
             let mut next = defaults.clone();
             next.theme = theme.clone();
+            next.show_group_badge = show_group_badge;
             save_settings(&state, &next).unwrap();
-            assert_eq!(get_settings(&state).unwrap().theme, theme);
+            let saved = get_settings(&state).unwrap();
+            assert_eq!(saved.theme, theme);
+            assert_eq!(saved.show_group_badge, show_group_badge);
         }
 
         drop(state);

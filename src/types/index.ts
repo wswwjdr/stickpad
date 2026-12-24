@@ -32,6 +32,7 @@ export interface AppConfig {
   window_opacity: number;
   dock_opacity: number;
   theme: Theme;
+  show_group_badge: boolean;
 }
 
 export interface ImportSnapshot {

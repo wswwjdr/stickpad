@@ -32,7 +32,13 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const [batchSaving, setBatchSaving] = useState(false);
 
-  const { config, save: saveConfig, reset: resetConfig, replaceConfig } = useAppConfig();
+  const {
+    config,
+    error: configError,
+    save: saveConfig,
+    reset: resetConfig,
+    replaceConfig,
+  } = useAppConfig();
   const {
     notes,
     loading,
@@ -93,7 +99,7 @@ export default function App() {
   const isDockExpanded = dockState.mode === "expanded";
   const panelOpacity = previewOpacity ?? config.window_opacity;
   const dockOpacity = previewDockOpacity ?? config.dock_opacity;
-  const panelError = noteError ?? groupError;
+  const panelError = noteError ?? groupError ?? configError;
 
   /**
    * 退出批量整理模式并清空勾选集合。
@@ -172,7 +178,7 @@ export default function App() {
   };
 
   /**
-   * 立即切换并持久化所选外观主题。
+   * 立即切换并持久化所选外观主题；保存失败时由配置状态统一呈现错误提示。
    *
    * @param nextTheme 目标主题
    */
@@ -180,7 +186,22 @@ export default function App() {
     if (nextTheme === config.theme) {
       return;
     }
-    await saveConfig({ ...config, theme: nextTheme });
+    try {
+      await saveConfig({ ...config, theme: nextTheme });
+    } catch {
+      // 错误已写入 configError 并在面板提示
+    }
+  };
+
+  /**
+   * 切换并持久化便贴卡片上的分组标签显示开关；保存失败时由配置状态统一呈现错误提示。
+   */
+  const handleToggleShowGroupBadge = async () => {
+    try {
+      await saveConfig({ ...config, show_group_badge: !config.show_group_badge });
+    } catch {
+      // 错误已写入 configError 并在面板提示
+    }
   };
 
   /**
@@ -252,10 +273,12 @@ export default function App() {
         <PanelHeader
           view={view}
           theme={config.theme}
+          showGroupBadge={config.show_group_badge}
           batchMode={batchMode}
           selectedCount={selectedIds.size}
           onStartDrag={startDrag}
           onSelectTheme={(nextTheme) => void handleSelectTheme(nextTheme)}
+          onToggleShowGroupBadge={() => void handleToggleShowGroupBadge()}
           onToggleBatchMode={toggleBatchMode}
           onOpenSettings={openSettings}
           onCloseSettings={closeSettings}
@@ -316,7 +339,7 @@ export default function App() {
                 <NoteList
                   notes={filteredNotes}
                   groups={groups}
-                  showGroupBadge={activeFilter === "all"}
+                  showGroupBadge={config.show_group_badge}
                   loading={loading}
                   batchMode={batchMode}
                   selectedIds={selectedIds}

@@ -99,9 +99,9 @@ export function SettingsView({
     setFeedback(null);
     try {
       await onSave({
+        ...config,
         window_opacity: opacity,
         dock_opacity: dockOpacity,
-        theme: config.theme,
       });
       onBack();
     } catch (err) {

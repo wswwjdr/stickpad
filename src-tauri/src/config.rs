@@ -4,6 +4,7 @@ pub const DEFAULT_WINDOW_WIDTH: f64 = 384.0;
 pub const DEFAULT_WINDOW_HEIGHT: f64 = 540.0;
 pub const DEFAULT_WINDOW_OPACITY: f64 = 0.95;
 pub const DEFAULT_DOCK_OPACITY: f64 = 0.72;
+pub const DEFAULT_SHOW_GROUP_BADGE: bool = false;
 
 pub const MIN_WINDOW_WIDTH: f64 = 300.0;
 pub const MAX_WINDOW_WIDTH: f64 = 640.0;
@@ -32,6 +33,8 @@ pub struct AppConfig {
     pub dock_opacity: f64,
     #[serde(default)]
     pub theme: Theme,
+    #[serde(default)]
+    pub show_group_badge: bool,
 }
 
 impl Default for AppConfig {
@@ -41,6 +44,7 @@ impl Default for AppConfig {
             window_opacity: DEFAULT_WINDOW_OPACITY,
             dock_opacity: DEFAULT_DOCK_OPACITY,
             theme: Theme::default(),
+            show_group_badge: DEFAULT_SHOW_GROUP_BADGE,
         }
     }
 }

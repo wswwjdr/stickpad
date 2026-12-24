@@ -6,6 +6,7 @@ import {
   Moon,
   SlidersHorizontal,
   Sun,
+  Tag,
 } from "lucide-react";
 import { useState, type MouseEvent } from "react";
 import { THEME_LIST } from "../../themes";
@@ -16,10 +17,12 @@ import { DropdownMenu, type DropdownAnchor, type DropdownMenuItem } from "../ui/
 interface PanelHeaderProps {
   view: "notes" | "settings";
   theme: Theme;
+  showGroupBadge: boolean;
   batchMode: boolean;
   selectedCount: number;
   onStartDrag: () => void;
   onSelectTheme: (theme: Theme) => void;
+  onToggleShowGroupBadge: () => void;
   onToggleBatchMode: () => void;
   onOpenSettings: () => void;
   onCloseSettings: () => void;
@@ -43,18 +46,20 @@ function renderThemeIcon(theme: Theme) {
 }
 
 /**
- * 主窗口与设置页共用的极简顶部栏：拖拽区域 + 批量切换 + 三主题快选 + 设置 + 隐藏至托盘。
+ * 主窗口与设置页共用的极简顶部栏：拖拽区域 + 卡片分组显示开关 + 批量切换 + 三主题快选 + 设置 + 隐藏至托盘。
  *
- * @param props 视图模式、主题与操作回调
+ * @param props 视图模式、主题、卡片分组显示状态与操作回调
  * @returns 标题栏元素
  */
 export function PanelHeader({
   view,
   theme,
+  showGroupBadge,
   batchMode,
   selectedCount,
   onStartDrag,
   onSelectTheme,
+  onToggleShowGroupBadge,
   onToggleBatchMode,
   onOpenSettings,
   onCloseSettings,
@@ -109,6 +114,21 @@ export function PanelHeader({
       <div className="header__actions">
         {!isSettings && (
           <>
+            <button
+              type="button"
+              className={`icon-btn${showGroupBadge ? " icon-btn--active" : ""}`}
+              aria-label={showGroupBadge ? "隐藏卡片分组" : "显示卡片分组"}
+              aria-pressed={showGroupBadge}
+              title={showGroupBadge ? "隐藏卡片分组" : "显示卡片分组"}
+              onClick={(event) => {
+                onToggleShowGroupBadge();
+                if (event.detail > 0) {
+                  event.currentTarget.blur();
+                }
+              }}
+            >
+              <Tag size={14.5} strokeWidth={1.85} />
+            </button>
             <button
               type="button"
               className={`icon-btn${batchMode ? " icon-btn--active" : ""}`}
